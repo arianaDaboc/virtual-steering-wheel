@@ -14,12 +14,18 @@ The full project documentation (architecture, algorithms, physics, testing), wit
 - **Guided calibration.** Hold the wheel straight, then turn fully left and right, 3 seconds each. The result is saved and reused on the next start.
 - **Works with real games.** Output goes to a virtual Xbox 360 controller (ViGEmBus + vgamepad), so any game with gamepad support sees a real analog stick. Without the driver, it falls back to keyboard keys.
 - **Built-in 3D test track.** A pseudo-3D racing game written in PyGame, so you can try everything without installing a game:
-  - a 2.1 km closed circuit with corners, hills, scenery, fog and a minimap;
-  - a lap timer, off-track detection and spin recovery;
+  - a start menu with three circuits, Easy, Medium and Hard: turn your hands to choose one and hold a fist to start;
+  - two themes, a retro sunset and a sunny day, switched with `T`;
+  - a sport steering wheel at the bottom of the screen that turns with your hands, a round speedometer, gas and brake bars, a lap timer with the best lap of each track, and a minimap;
+  - smooth motion: the game redraws in sync with the monitor (vsync), and on a slow computer it draws less far scenery by itself to keep the frame rate;
+  - off-track detection and spin recovery;
   - car physics based on a dynamic bicycle model, with Pacejka tires, a friction circle and weight transfer, tuned to road-car numbers;
   - a steering assist, stability control and a corner speed assist that keep it drivable with imprecise hand input.
+
+  ![Start menu with the three tracks](docs/img/menu.png)
+
 - **Safe by design.** If the hands are lost, or on exit, Ctrl+C or a crash, the controller is reset to neutral, so no input stays stuck.
-- **Tested.** 85 pytest tests cover the steering math, filter, gestures, calibration, controller outputs, camera thread, track geometry and car physics. None of them need a camera.
+- **Tested.** 131 pytest tests cover the steering math, filter, gestures, calibration, controller outputs, camera thread, the three tracks, car physics, the menu and the game window. None of them need a camera.
 
 ## Requirements
 
@@ -67,7 +73,7 @@ flowchart LR
 1. **Capture and tracking** run on a background thread (`camera_worker.py`). The main loop always takes the newest result, so a slow frame never blocks drawing.
 2. **Steering angle.** Each hand's palm center is MediaPipe landmark 9. The steering angle is `atan2(dy, dx)` of the line from the left palm to the right palm. Lowering the right hand turns right.
 3. **Calibration** subtracts your "straight" angle and scales each side by the range you actually turn, so left and right reach full lock even if you turn one way further.
-4. **Filtering.** The One Euro filter smooths more when the hands are still and less when they move fast, which keeps both jitter and lag low. A dead zone and a gentle response curve make small corrections easier.
+4. **Filtering.** The One Euro filter smooths more when the hands are still and less when they move fast, which keeps both jitter and lag low. A dead zone keeps the car straight when the hands are still, and the sensitivity can be changed while driving with `[` and `]`.
 5. **Gestures.** A hand is a fist when at most one finger tip is farther from the wrist than its middle joint.
 6. **Output.** The same `(steer, throttle, brake)` values go to every output through one `Controller` interface. The game is just another output.
 
@@ -80,22 +86,28 @@ flowchart LR
 | Open hands | Automatic throttle |
 | `k` | Guided calibration (straight, full left, full right) |
 | `c` | Quick re-center: the current position becomes "straight" |
+| `[` and `]` | Lower or raise the steering sensitivity (saved with the calibration) |
 | `g` | Turn sending inputs to the game on or off |
 | `Space` | Skip the rest of the calibration |
-| `r` | Reset the car to the start line (test track) |
-| `q` or `Esc` | Quit |
+| Turn / fist (menu) | Choose a track / hold to start (test track) |
+| `Left`/`Right`, `Enter` | Choose and start a track with the keyboard (test track) |
+| `T` | Switch the theme: sunset or day (test track) |
+| `r` | Restart the lap from the start line (test track) |
+| `Esc` | Back to the menu during a race; quit from the menu |
+| `F11` | Full screen (test track) |
+| `q` | Quit |
 
 All tunable values (sensitivity, filter, dead zone, car physics, assists, colors) are in [`config.yaml`](config.yaml). There are no magic numbers in the code.
 
 ## Challenges and how I solved them
 
-**Latency and a stuttering game window.** MediaPipe takes most of each frame's time on a laptop CPU. At first the game redrew only when tracking finished a frame, so it moved at camera speed and felt choppy. I moved capture and tracking to a background thread that keeps only the newest result. The game now redraws at 60 FPS on its own clock and uses each new steering value as soon as it arrives. The HUD shows the real latency, from camera read to controller update.
+**Latency and a stuttering game window.** MediaPipe takes most of each frame's time on a laptop CPU. At first the game redrew only when tracking finished a frame, so it moved at camera speed and felt choppy. I moved capture and tracking to a background thread that keeps only the newest result. The game now redraws at 60 FPS on its own clock and uses each new steering value as soon as it arrives. The HUD shows the real latency, from camera read to controller update. The game still looked a little jerky in recordings: it ran at 57 FPS on a 60 Hz monitor, so every few frames one image stayed on screen twice. Now it waits for the monitor's refresh (vsync), and every frame is shown for the same time. On my laptop that was not enough: drawing took too long next to MediaPipe, so frames were missed, and the palms wobbled because their lean depended on their screen position. I made drawing about 40% cheaper (the sky, sun and far mountains are one image, small plants are drawn once and then copied, texts are kept), fixed the palms, and added a governor that drops far scenery when frames get slow and turns vsync off if it stalls.
 
-**Landmark jitter.** Raw landmarks shake by a few pixels even when the hands are still, so the wheel trembled. A plain moving average fixed the shaking but added lag. The One Euro filter adapts its cutoff to the speed of the signal: it smooths heavily when the hands are still and lightly when they move fast. A small dead zone, rescaled so there is no jump at its edge, keeps the car straight at rest.
+**Landmark jitter.** Raw landmarks shake by a few pixels even when the hands are still, so the wheel trembled. A plain moving average fixed the shaking but added lag. The One Euro filter adapts its cutoff to the speed of the signal: it smooths heavily when the hands are still and lightly when they move fast. Its first tuning (beta 0.02) was too timid and still lagged about 130 ms, which made drivers over-correct and swerve; with beta 1.0 the lag is one camera frame. A small dead zone, rescaled so there is no jump at its edge, keeps the car straight at rest.
 
-**Occlusion and losing a hand.** MediaPipe's left/right label can flip when the hands get close, so I sort the hands by screen position instead. Whenever exactly two hands are not visible, every output goes to neutral right away, so a car never keeps turning or accelerating on its own. The same happens on exit, Ctrl+C or an exception, through a `finally` block.
+**Occlusion and losing a hand.** MediaPipe's left/right label can flip when the hands get close, so I sort the hands by screen position instead. On hard right turns my right hand kept dipping out of the bottom of the image, and the car snapped straight in the middle of the corner. Now a dropout shorter than 0.4 s keeps the last inputs, and the tracking confidence is lower so MediaPipe keeps following a hand that is partly out of view. If the hands stay lost for longer, every output goes to neutral, so a car never keeps turning or accelerating on its own. When a palm sits in the bottom fifth of the image, the program asks you to move back or tilt the camera up. The same happens on exit, Ctrl+C or an exception, through a `finally` block.
 
-**Calibration that survives bad frames.** A one-frame calibration was unreliable. The guided calibration needs each pose held for 3 seconds and uses the median instead of the mean, so a single bad detection can't shift it. Single outlier frames count as glitches and are dropped. Several in a row mean the user is really moving, so the step restarts. A spread check rejects slow drift.
+**Calibration that survives bad frames.** A one-frame calibration was unreliable. The guided calibration needs each pose held for 3 seconds and uses the median instead of the mean, so a single bad detection can't shift it. Single outlier frames count as glitches and are dropped. Several in a row mean the user is really moving, so the step restarts. A spread check rejects slow drift. Later, a calibration came out as 47° to the left but only 23° to the right, because my right hand left the image while turning. Right turns felt twitchy and left turns felt late. Now the two sides may differ by at most 20% (`max_span_ratio`). The measured values are still saved, and the program says on the console when it evened them out.
 
 **Making real car physics drivable with hands.** A realistic car model spun out whenever the hands moved quickly, and when it was made stable it pushed wide in corners. I measured instead of guessing: at 118 km/h a speed-based steering limit left only 5° of wheel angle, and the automatic throttle reached corners faster than the tires could turn. I fixed it in three ways:
 
@@ -117,14 +129,14 @@ These numbers come from the test suite and from a headless run of the game:
 | Car: maximum cornering grip | ~0.9 g |
 | Steering assist: lateral grip at ¼ / ½ / full hands | 0.22 / 0.45 / 0.89 g, at 54, 90 and 126 km/h alike |
 | Simulated shaky-handed driver (noise + 120 ms lag) | full laps, 0% off track, 0 spins |
-| Automated tests | 85 passing |
+| Automated tests | 131 passing |
 
 Camera FPS and end-to-end latency depend on the webcam and CPU. Both are shown live in the HUD (`FPS` and `lat`).
 
 ## Known limitations and future work
 
 - **Holding your arms up gets tiring.** There is also no force feedback, so precision is lower than with a real wheel or a gamepad.
-- **Lighting matters.** In dim light or with a busy background, detection drops out more often, and the car then goes to neutral.
+- **Lighting matters.** In dim light or with a busy background, detection drops out more often, and after 0.4 s without both hands the car goes to neutral. Many laptop webcams also drop from 30 to 15 FPS in dim light, which doubles the delay. The program warns when that happens. Setting `camera.exposure` (for example -5) in `config.yaml` can keep 30 FPS.
 - **The throttle is not analog.** It is automatic, and braking is on/off. A natural analog gesture for the pedals is an open problem.
 - **Windows only** for the gamepad and keyboard outputs. Tracking and the test track would run elsewhere.
 - **Future work:**
@@ -147,11 +159,15 @@ Camera FPS and end-to-end latency depend on the webcam and CPU. Both are shown l
 ├── overlay.py         # OpenCV drawing (HUD, calibration panel)
 ├── metrics.py         # FPS and latency
 ├── game/              # 3D test track
-│   ├── track.py       #   circuit geometry, hills, scenery, lap timer
+│   ├── track.py       #   the three circuits: geometry, hills, scenery, lap timer
 │   ├── physics.py     #   bicycle model, tires, steering assist, ESC
 │   ├── assist.py      #   corner speed assist
 │   ├── render.py      #   pseudo-3D renderer
-│   └── app.py         #   window, HUD, chase camera
+│   ├── themes.py      #   sunset and day colors
+│   ├── menu.py        #   start menu logic (choose with the wheel, start with a fist)
+│   ├── pacing.py      #   keeps frames smooth: scenery detail and vsync fallback
+│   ├── hud.py         #   steering wheel, speedometer, lap panel, menu drawing
+│   └── app.py         #   window, menu and race states, chase camera
 ├── config.yaml        # every tunable value
 ├── docs/              # project documentation, figures and screenshots
 └── tests/             # pytest suite, no camera needed
