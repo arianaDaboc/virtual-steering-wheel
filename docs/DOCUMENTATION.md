@@ -1,12 +1,12 @@
 # Virtual Steering Wheel – Project Documentation
 
-November 2026 · [Back to the README](../README.md)
+November 2026 · [Back to the README](../README.md) · [PDF version](Virtual-Steering-Wheel-Documentation.pdf)
 
 ## Abstract
 
 Virtual Steering Wheel turns an ordinary laptop webcam into an analog steering wheel for racing games: the player holds both hands as if gripping a wheel, and tilting them steers the car. Hand landmarks come from MediaPipe Hands, and the steering angle is the slope of the line between the two palm centers. That angle is calibrated per user, smoothed with a One Euro filter, and sent to the game through a virtual Xbox 360 controller, a keyboard fallback, or a built-in 3D test track. A fist on either hand brakes; throttle is automatic.
 
-The built-in track is a pseudo-3D racing game with a dynamic bicycle-model car (Pacejka tires, friction circle, weight transfer). Driver assists keep it controllable with imprecise hand input. The system runs on a CPU-only Windows laptop, redraws the game at 60 FPS independent of tracking speed, and is covered by 85 automated tests that need no camera.
+The built-in track is a pseudo-3D racing game with three circuits (easy, medium, hard), two visual themes and a dynamic bicycle-model car (Pacejka tires, friction circle, weight transfer). The track is chosen with the hands from a start menu. Driver assists keep the car controllable with imprecise hand input. The system runs on a CPU-only Windows laptop, redraws the game in sync with the monitor independent of tracking speed, and is covered by 131 automated tests that need no camera.
 
 ## 1. Introduction and objectives
 
@@ -82,7 +82,7 @@ The camera thread reads frames and runs MediaPipe; the main loop turns the newes
 
 **Data flow.** For each tracked frame: the palms give the raw angle; calibration, gain, the One Euro filter, the dead zone and the response curve turn it into a steering value; the fist rule gives the brake; the values go to the output; the overlay draws the HUD; the display shows the frame and returns the pressed key.
 
-**Threading.** MediaPipe takes most of each frame's time on a laptop CPU (often 20–40 ms). The `CameraWorker` thread captures frames and tracks hands in the background and keeps only the newest result, protected by a lock and an event. The main loop waits for a new result only until its next redraw is due: the game redraws at 60 FPS on its own clock, while the plain OpenCV window redraws when a new camera frame arrives. The thread is stopped before the tracker is closed.
+**Threading.** MediaPipe takes most of each frame's time on a laptop CPU (often 20–40 ms). The `CameraWorker` thread captures frames and tracks hands in the background and keeps only the newest result, protected by a lock and an event. The main loop waits for a new result only until its next redraw is due: the game redraws at 60 FPS on its own clock, while the plain OpenCV window redraws when a new camera frame arrives. A camera result that arrives between two redraws is used at once but does not force an extra redraw, so frames stay evenly spaced (16.9 ± 0.3 ms, measured). Because steering values arrive 30 times a second, the game eases toward each new value over about 40 ms, which turns the steps into a smooth turn of the view. The thread is stopped before the tracker is closed.
 
 **Interfaces.** `Controller` (`send`, `neutral`, `close`) hides which output is used; `Display` (`show`, `close`, `refresh_interval`) hides whether frames go to an OpenCV window or into the game. The 3D test track implements both.
 
@@ -98,7 +98,7 @@ The camera thread reads frames and runs MediaPipe; the main loop turns the newes
 | `display.py` | OpenCV window and the `Display` interface |
 | `overlay.py` | HUD and calibration panel drawing |
 | `metrics.py` | Camera FPS and capture-to-output latency |
-| `game/` | 3D test track: `track`, `physics`, `assist`, `render`, `app` |
+| `game/` | 3D test track: `track`, `physics`, `assist`, `render`, `themes`, `menu`, `hud`, `pacing`, `app` |
 | `config.yaml` | Every tunable value |
 
 ## 5. Hand tracking and steering angle
@@ -123,7 +123,7 @@ Image y grows downwards, so a positive angle means the right hand is lower, whic
 s = \operatorname{clamp}\left( g \cdot \frac{\theta - \theta_0}{\Delta_{side}},\; -1,\; 1 \right)
 ```
 
-The gain g = 1.4 means full lock is reached at about 70% of the calibrated turn, because people rarely rotate their hands to the maximum while driving.
+The gain g starts at 1.3, so full lock is reached at about 77% of the calibrated turn, because people rarely rotate their hands to the maximum while driving. It can be changed while driving with the \[ and \] keys, in steps of 0.1, and the chosen value is saved with the calibration.
 
 ## 6. Signal processing
 
@@ -139,11 +139,11 @@ Raw landmarks shake by a few pixels even when the hands are still, so the steeri
 f_c = f_{min} + \beta\,|\hat{\dot{x}}_t|, \qquad \hat{x}_t = \alpha(f_c)\,x_t + (1 - \alpha(f_c))\,\hat{x}_{t-1}
 ```
 
-The project uses f\_min = 1.0 Hz, β = 0.02 and f\_d = 1.0 Hz. The filter uses real timestamps, so it behaves the same at any frame rate. After a calibration it is reset, because older samples were relative to the previous neutral angle.
+The project uses f\_min = 1.0 Hz, β = 1.0 and f\_d = 1.0 Hz. A first version used β = 0.02; testing with a real camera showed the steering lagged the hands by about 130 ms, because a β that small never raised the cutoff. With β = 1.0 the lag is one camera frame (about 33 ms) and the jitter at rest stays almost the same. The filter uses real timestamps, so it behaves the same at any frame rate. After a calibration it is reset, because older samples were relative to the previous neutral angle.
 
 ![Raw hand signal and the One Euro filter output](img/one-euro-filter.png)
 
-*Simulated hand signal at 30 Hz with noise (std dev 0.035), run through the project's One Euro filter (f_min 1.0, beta 0.02)*
+*Simulated hand signal at 30 Hz with noise (std dev 0.035), run through the project's One Euro filter (f_min 1.0, beta 1.0)*
 
 In the shaded part the hands are still and the filtered value barely moves; during the turn the filter speeds up and follows the raw value.
 
@@ -153,7 +153,7 @@ In the shaded part the hands are still and the filtered value barely moves; duri
 s' = \operatorname{sign}(s)\,\frac{|s| - d}{1 - d}
 ```
 
-**Response curve.** Hands are not precise, so small movements are made gentler with s'' = sign(s')·|s'|^k, with k = 1.15. Full lock stays at 1.0, while half a turn gives 0.45 instead of 0.5.
+**Response curve.** An optional curve s'' = sign(s')·|s'|^k can make small movements gentler while keeping full lock at 1.0. It is off by default (k = 1.0): testing with a camera showed that a gentler center made the car feel slow to turn.
 
 ## 7. Calibration
 
@@ -182,7 +182,9 @@ The two spans may differ, because people rarely turn equally far both ways. Each
 
 Every pose goes through the same loop; the result is saved only after all three poses pass, or after the straight pose if the user skips the rest.
 
-**Persistence.** The result is saved to `calibration.json` next to the program and loaded on the next start, so the guided screen appears only the first time. Key `k` repeats the full session, key `c` only re-centers (the current angle becomes neutral, the measured ranges are kept), and `--calibrate` forces the session on start. A missing or corrupted file is ignored safely.
+**Persistence.** The result is saved to `calibration.json` next to the program and loaded on the next start, so the guided screen appears only the first time. **Balancing the two sides.** If a hand leaves the camera image during the full-turn steps, that side is measured too short. In one real test the result was 47.5° left and 23.4° right, so full lock came twice as early to the right: right turns felt too sensitive and left turns felt late. The program therefore limits how different the two ranges may be. If the larger range is more than `max_span_ratio` (1.2) times the smaller one, both are moved toward their geometric mean m = √(L·R) until the ratio is exactly 1.2 (L′ = m·√1.2, R′ = m/√1.2). For that test, the ranges became 36.6° and 30.5°. The measured values are still saved unchanged, so the limit can be changed later without recalibrating.
+
+Key `k` repeats the full session, key `c` only re-centers (the current angle becomes neutral, the measured ranges are kept), and `--calibrate` forces the session on start. A missing or corrupted file is ignored safely.
 
 ## 8. Gesture recognition
 
@@ -211,36 +213,71 @@ The keyboard output sends only key changes: a key is pressed when it becomes wan
 
 **Safety rules.**
 
-- If exactly two hands are not visible, the frame sends steer = 0, throttle = 0, brake = 0.
+- If both hands are lost for less than 0.4 s (`lost_hands_hold`), the last inputs are kept, so a hand that briefly slips out of the image on a hard turn does not straighten the car in the middle of a corner. After 0.4 s the frame sends steer = 0, throttle = 0, brake = 0.
+- If a palm is in the lowest 20 % of the image (`low_hands_warning: 0.8`), a message asks the user to move back or tilt the camera up, because that hand is about to leave the frame.
 - During calibration only neutral values are sent.
 - Turning the output off with `g` sends neutral once.
 - On exit, Ctrl+C or an exception, a `finally` block calls `close()`, which resets the gamepad (all axes and buttons) or releases every held key.
 
 ## 10. Built-in 3D test track
 
-The test track is a pseudo-3D racing game in PyGame (`game/` package) that lets the system be tried without any external game. It is both a `Controller` (it receives steer, throttle and brake like the gamepad) and the `Display` (the camera preview is drawn inside the game window).
+The test track is a pseudo-3D racing game in PyGame (`game/` package) that lets the system be tried without any external game. It is both a `Controller` (it receives steer, throttle and brake like the gamepad) and the `Display` (the camera preview is drawn inside the game window). It has two states: a start menu and the race.
 
-![The built-in 3D test track with its HUD, annotated](img/test-track-annotated.png)
+**Start menu** (`game/menu.py`, `game/hud.py`). The menu shows one card per track, with its name, outline, length and best lap, over a 3D view of the selected track driving slowly by. It is controlled with the same hands as the car:
 
-*Figure: a frame of the test track. In normal use the camera preview with the hand skeletons also appears in the top-right corner; it is left out here.*
+- turning the wheel past half lock moves the selection one card, and the wheel must come back near the center before it can move again, so holding a turn does not run through all the cards;
+- holding a fist for one second starts the race, shown by a bar that fills under the card. A fist still closed from braking in the previous race does not count until the hand has been opened once;
+- the keyboard does the same (Left/Right, Enter), `T` switches the theme and `Esc` quits. During a race, `Esc` goes back to the menu.
 
-**Track geometry** (`game/track.py`). The circuit is defined by 19 control points in meters. A closed Catmull-Rom spline passes through them and is resampled into 531 segments of 4 m, for a 2.1 km lap. For each segment the program stores:
+The menu logic is a small class with no drawing, so it is covered by unit tests.
 
-- **curvature** (1/m): the change in heading between consecutive segments, smoothed with a moving average over ±7 segments. The total turn over the lap is exactly 360°, and the tightest corner has a radius of about 76 m;
-- **elevation**: a sum of sine waves whose periods divide the lap length, so the hills (±12 m, grades up to 9%) close on themselves;
-- **scenery**: trees, bushes, roadside posts every 24 m, and warning chevrons on the outside of corners tighter than 110 m, placed with a fixed random seed so the track looks the same every time.
+![Start menu with the three tracks](img/menu.png)
 
-**Lap timing.** A lap counts when the car crosses from the last quarter of the track into the first, and only if it passed the halfway point, so reversing over the line does nothing. Only clean laps (never off the road) can set the best time.
+*Figure: the start menu. The medium track is selected and the fist bar is filling. The camera preview (bottom right in normal use) is left out here.*
 
-**Pseudo-3D rendering** (`game/render.py`). This is the technique of classic arcade racers: no 3D engine, only projected 2D polygons. A chase camera sits 6.5 m behind and 2.1 m above the car. For each of the next 150 segments, the near and far edges are projected with a pinhole camera model:
+**Three tracks** (`game/track.py`). Each circuit is a list of control points in meters. A closed Catmull-Rom spline passes through them and is resampled into segments of 4 m. The road width and the hills of each track are set in `config.yaml` (`game.tracks`).
+
+| Track | Control points | Length | Tightest corner | Road width | Hills |
+| --- | --- | --- | --- | --- | --- |
+| Easy | 12 | 1.87 km | 123 m radius | 13 m | ±7 m, grades up to 3% |
+| Medium | 19 | 2.13 km | 76 m radius | 11 m | ±12 m, grades up to 9% |
+| Hard | 23 | 2.16 km | 39 m radius | 9.5 m | ±15 m, grades up to 15% |
+
+For each segment the program stores:
+
+- **curvature** (1/m): the change in heading between consecutive segments, smoothed with a moving average over ±7 segments. The total turn over a lap is exactly 360°;
+- **elevation**: a sum of sine waves whose periods divide the lap length, so the hills close on themselves;
+- **scenery**: plants, roadside posts every 24 m, and warning chevrons on the outside of corners tighter than 110 m, placed with a fixed random seed so a track looks the same every time. Each plant is stored as a slot, and the theme decides what it is: a pine or a tree by day, a palm at sunset.
+
+The tests check, for every track, that it closes into a 360° loop, never crosses itself, keeps the scenery off the road, and that a driver who only steers completes a clean lap.
+
+**Lap timing.** A lap counts when the car crosses from the last quarter of the track into the first, and only if it passed the halfway point, so reversing over the line does nothing. Only clean laps (never off the road) can set the best time, which is kept for each track while the program runs.
+
+**Pseudo-3D rendering** (`game/render.py`). This is the technique of classic arcade racers: no 3D engine, only projected 2D polygons. A chase camera sits 6.5 m behind and 1.4 m above the car. For each of the next 150 segments, the near and far edges are projected with a pinhole camera model:
 
 ```math
 x_{screen} = c_x + \frac{f\,x}{z}, \qquad y_{screen} = y_{horizon} - \frac{f\,(y - y_{cam})}{z}
 ```
 
-Curves come from shifting the road center a little more on each segment, according to its curvature. Hills come from each segment's elevation. The segments are drawn from far to near (the painter's algorithm), so nearer road and hills cover what is behind them. Distance fog blends colors toward the haze color, two mountain layers scroll with parallax as the car turns, and the car sprite is pre-drawn at 11 yaw angles so slides are visible. Tire smoke and dust appear when the tires slip or the car is on grass.
+Curves come from shifting the road center a little more on each segment, according to its curvature. Hills come from each segment's elevation. The segments are drawn from far to near (the painter's algorithm), so nearer road and hills cover what is behind them. Distance fog blends colors toward the theme's haze color, two mountain layers and the sun scroll with parallax as the car turns, and the car sprite is pre-drawn at 11 yaw angles so slides are visible. Tire smoke and dust appear when the tires slip or the car is on grass.
 
-The HUD shows lap time, last and best lap, speed in km/h, a minimap, the steering and pedal bars, and the camera preview. Simulation and rendering together take about 4.6 ms per frame.
+**Themes** (`game/themes.py`). A theme is only data: sky gradient stops, sun colors and size, fog, ground, road and curb colors, the plants and the HUD accent color. The renderer builds the sky, the sun (with a soft glow, and horizontal cuts in the retro sunset style) and the mountain strips once when the theme changes, so switching with `T` costs nothing per frame. Two themes are included, Sunset (the default) and Day.
+
+![The built-in 3D test track with its HUD, annotated](img/test-track-annotated.png)
+
+*Figure: a frame of the medium track with the sunset theme. In normal use the camera preview with the hand skeletons also appears in the top-right corner; it is left out here.*
+
+**HUD** (`game/hud.py`). A three-spoke sport steering wheel at the bottom center turns with the steering value (90° at full lock), with the brake bar on its left and the gas bar on its right. A round speedometer is at the bottom right, the lap panel at the top left, and the minimap at the bottom left. The static art (wheel, gauge face, track outlines) is drawn once at twice the size and scaled down for smooth edges; each frame only rotates the wheel and draws the needle, bars and text.
+
+**Smooth frames.** Screen recordings showed the game slightly jerky even at 57 FPS. On a 60 Hz monitor, a game that is not synced to the display shows some images for one refresh and others for two, so the motion stutters. The window now asks for vsync, and `flip()` waits for the monitor's refresh, so every frame is shown for the same time. The main loop then does not wait on its own timer. If the system refuses vsync, or `flip()` returns without waiting, the game falls back to its own 60 FPS timer. 
+
+**Staying smooth on a slow computer** (`game/pacing.py`). MediaPipe competes with the game for the CPU, so the drawing has to be cheap and the game has to adapt:
+
+- *Cheaper drawing.* The sky, the sun and the far mountains are one opaque image that scrolls, instead of three see-through layers. Fog is applied in 48 steps, so the few colors that repeat are computed once. Plants up to 140 px tall, which is most of them, are drawn once into a small image for their size and fog level and then only copied. Texts, panels and the rotated steering wheel are also kept between frames. Together this cut the frame from about 7 ms to about 4.4 ms.
+- *Stable scenery.* Whether a palm leans left or right is decided by where it stands on the track. An earlier version used its screen position, so the palms wobbled while driving.
+- *Adaptive detail.* A governor measures the time of the game's own work each frame. Above 11 ms for two seconds, roadside scenery is drawn for fewer segments (150, 110, 80, then 55); it comes back only when the work stays under 5 ms, so the detail does not jump back and forth.
+- *Vsync fallback.* If frames last longer than 25 ms while the work in them is short, the wait for the monitor is the slow part, and the game switches to its own 60 FPS timer while running.
+- *Timer precision.* Windows wakes a waiting thread only every 15 ms by default, which made the own-timer mode run at 57 FPS; the program now asks for 1 ms timer steps while it runs.
 
 ## 11. Vehicle physics and driver assists
 
@@ -308,27 +345,30 @@ All tunable values are in `config.yaml`, each with a comment; the code contains 
 
 | Section | Contents | Key values |
 | --- | --- | --- |
-| `camera` | Camera index, resolution, mirroring, buffer size | `index: 0`, 640×480, `mirror: true` |
-| `tracking` | MediaPipe settings | 2 hands, `model_complexity: 0`, detection confidence 0.6 |
-| `steering` | Angle range, filter, dead zone, response | `deadzone: 0.05`, `min_cutoff: 1.0`, `beta: 0.02`, `response_exponent: 1.15`, `gain: 1.4` |
+| `camera` | Camera index, resolution, frame rate, exposure, mirroring, buffer size | `index: 0`, 640×480, `fps: 30`, `exposure: null` (automatic), `mirror: true` |
+| `tracking` | MediaPipe settings | 2 hands, `model_complexity: 0`, detection confidence 0.5, tracking confidence 0.3 (keeps following a hand that is partly out of view) |
+| `steering` | Angle range, filter, dead zone, response | `deadzone: 0.05`, `min_cutoff: 1.0`, `beta: 1.0`, `response_exponent: 1.0`, `gain: 1.3`, `max_span_ratio: 1.2` |
 | `calibration` | Guided session rules | `hold_seconds: 3.0`, `min_span_deg: 15`, `max_spread_deg: 4` |
 | `gestures` | Fist rule | `max_extended_fingers_for_fist: 1` |
 | `controller` | Output choice, throttle, keyboard keys | `output: auto`, `auto_throttle: 0.6`, keys W/A/S/D |
-| `game` | Window, view, track, car, assists | `fps: 60`, `steer_assist: 0.9`, `corner_assist.lateral_g: 0.6` |
+| `game` | Window, menu, tracks, theme, HUD, view, car, assists | `vsync: true`, `default_track: medium`, `theme: sunset`, `steer_assist: 0.9`, `corner_assist.lateral_g: 0.6`, `performance.budget_ms: 11` |
 | `overlay` | HUD layout in the OpenCV window | Wheel size, bar sizes |
 
 Typical adjustments: raise `gain` if the steering feels too weak, lower it if it feels too sensitive; raise `corner_assist.lateral_g` for faster cornering; set `steer_assist: 0` and `esc_gain: 0` to drive the raw physics.
 
 ## 13. Testing and validation
 
-The project has 85 automated pytest tests, all passing in under one second, and none of them needs a camera. Hand tracking and the camera are replaced by fakes, so the tests check the logic itself.
+The project has 131 automated pytest tests, all passing in about three seconds, and none of them needs a camera. Hand tracking and the camera are replaced by fakes, so the tests check the logic itself.
 
 | Test file | Tests | What it checks |
 | --- | --- | --- |
-| `test_game.py` | 28 | Track closes into a 360° loop; scenery off the road; lap rules; tire curve; realistic acceleration and braking; grip about 0.9 g; steering assist proportional to the hands; stability after a full-lock jab; spin recovery; a full clean lap with only steering |
+| `test_game.py` | 48 | For each of the three tracks: closes into a 360° loop, never crosses itself, scenery off the road, a full clean lap with only steering; per-track settings; lap rules; tire curve; realistic acceleration and braking; grip about 0.9 g; steering assist proportional to the hands; stability after a full-lock jab; spin recovery |
 | `test_steering.py` | 18 | Angle sign and value; dead zone without a jump; clamping; One Euro filter (smoothing, convergence, jitter reduction, reset); calibration offset; gain; response curve |
-| `test_calibration.py` | 17 | Full session; glitches ignored; movement restarts a step; drift rejected; too-small turns rejected; skip; save/load, including broken files |
+| `test_calibration.py` | 23 | Full session; glitches ignored; movement restarts a step; drift rejected; too-small turns rejected; skip; save/load, including broken files; saved sensitivity; very different left/right ranges evened out |
 | `test_controller.py` | 9 | Neutral on close; keyboard thresholds; only key changes sent; brake wins over throttle |
+| `test_menu.py` | 7 | One card per turn; stops at the ends; a fist held for 1 s starts; a fist left over from the race must open first |
+| `test_game_window.py` | 7 | Runs the real window without a screen: menu, Enter starts the race, Esc back to the menu and quit, every theme draws, best lap kept per track, stalling vsync is switched off, a palm keeps its shape as it moves |
+| `test_pacing.py` | 6 | Slow drawing drops far scenery step by step; one slow frame changes nothing; scenery returns only with time to spare; long frames with little work are blamed on vsync |
 | `test_assist.py` | 6 | Corner speed limit formula; the assist only slows the car; the fist brake is kept |
 | `test_gestures.py` | 4 | Open hand, fist, threshold |
 | `test_camera_worker.py` | 3 | Newest frame delivered; dead camera reported; thread stops |
@@ -371,8 +411,9 @@ py -3.12 -m venv venv; venv\Scripts\python.exe -m pip install -r requirements.tx
 
 1. Sit about an arm's length from the webcam, in good light, with both hands visible.
 2. Follow the calibration screen: hold straight, then fully left, then fully right, 3 seconds each.
-3. Hold your hands as if gripping a wheel and tilt them to steer.
-4. Make a fist with either hand to brake; throttle is automatic.
+3. In the test track menu, turn your hands to choose Easy, Medium or Hard and hold a fist for one second to start.
+4. Hold your hands as if gripping a wheel and tilt them to steer.
+5. Make a fist with either hand to brake; throttle is automatic.
 
 **Controls**
 
@@ -382,10 +423,16 @@ py -3.12 -m venv venv; venv\Scripts\python.exe -m pip install -r requirements.tx
 | Fist (either hand) | Brake |
 | `k` | Full guided calibration |
 | `c` | Re-center: the current position becomes straight |
+| \[ and \] | Lower or raise the steering sensitivity (saved) |
 | `g` | Turn sending inputs on or off |
 | `Space` | Skip the rest of the calibration |
-| `r` | Reset the car to the start line (test track) |
-| `q` or `Esc` | Quit |
+| Turn / fist (menu) | Choose a track / hold to start (test track) |
+| Left/Right, Enter | Choose and start a track with the keyboard |
+| `T` | Switch the theme: sunset or day |
+| `r` | Restart the lap from the start line (test track) |
+| `Esc` | Back to the menu during a race; quit from the menu |
+| `F11` | Full screen |
+| `q` | Quit |
 
 **Running the tests**
 
@@ -400,7 +447,7 @@ The system works as an analog wheel with only a webcam, but it is less precise a
 **Limitations**
 
 - Holding the arms up for a long time is tiring, and without force feedback precision is lower than with a real wheel or a gamepad.
-- Dim light or a busy background makes detection drop out more often; the car then goes to neutral.
+- Dim light or a busy background makes detection drop out more often; after 0.4 s without both hands the car goes to neutral. Many laptop webcams also lower their frame rate from 30 to 15 FPS in dim light to expose longer, which doubles the delay between a hand movement and the next measurement. The program shows a warning after 2 s below 20 FPS. A fixed `camera.exposure` in `config.yaml` can keep 30 FPS.
 - Throttle is automatic and braking is on/off; there is no natural analog gesture for the pedals yet.
 - The gamepad and keyboard outputs work only on Windows.
 - MediaPipe is pinned to version 0.10.14, which supports Python up to 3.12.
