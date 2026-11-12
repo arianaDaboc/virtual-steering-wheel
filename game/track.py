@@ -11,13 +11,30 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 Point = Tuple[float, float]
 
-# Control points of the circuit in meters, driven in this order. This is the
-# track *layout* (data), not a tuning value, so it lives here and not in config.
-CIRCUIT: List[Point] = [
-    (0, 0), (260, 0), (430, 15), (510, 80), (515, 170), (450, 235), (340, 250),
-    (265, 300), (245, 395), (170, 455), (45, 445), (-35, 385), (-60, 300),
-    (-140, 250), (-235, 240), (-295, 180), (-285, 90), (-205, 28), (-105, 0),
-]
+# Control points of each circuit in meters, driven in this order (clockwise
+# on the map, so the lap turns right overall). Layouts are data, not tuning
+# values, so they live here; road width and hills are in config.yaml.
+LAYOUTS: Dict[str, List[Point]] = {
+    # wide sweeping curves, no corner tighter than ~120 m
+    "easy": [
+        (0, 0), (300, 0), (450, 40), (520, 150), (480, 270), (350, 320), (150, 300),
+        (0, 330), (-150, 300), (-230, 190), (-200, 60), (-110, 0),
+    ],
+    # the original circuit: fast corners and two slower ones
+    "medium": [
+        (0, 0), (260, 0), (430, 15), (510, 80), (515, 170), (450, 235), (340, 250),
+        (265, 300), (245, 395), (170, 455), (45, 445), (-35, 385), (-60, 300),
+        (-140, 250), (-235, 240), (-295, 180), (-285, 90), (-205, 28), (-105, 0),
+    ],
+    # twisty: chicanes, S-bends and a ~40 m corner before the finish
+    "hard": [
+        (0, 0), (220, 0), (290, 40), (300, 110), (240, 150), (170, 140), (130, 190),
+        (160, 260), (260, 280), (330, 340), (310, 420), (200, 440), (80, 400), (20, 330),
+        (-60, 310), (-140, 350), (-210, 320), (-220, 240), (-150, 190), (-160, 110),
+        (-230, 70), (-200, 0), (-100, -10),
+    ],
+}
+CIRCUIT = LAYOUTS["medium"]
 
 
 def catmull_rom_closed(pts: Sequence[Point], samples: int) -> List[Point]:
@@ -112,8 +129,8 @@ class Track:
             for side in (-1, 1):
                 if rng.random() < cfg["tree_density"]:
                     offset = edge + rng.uniform(cfg["tree_min_offset"], cfg["tree_max_offset"])
-                    kind = rng.choice(("pine", "pine", "tree", "bush"))
-                    seg.sprites.append((side * offset, kind))
+                    # which plant a slot is depends on the theme (pine by day, palm at sunset)
+                    seg.sprites.append((side * offset, f"plant{rng.randrange(4)}"))
 
     # ---- lookups ----
     def index(self, s: float) -> int:
@@ -148,6 +165,13 @@ class Track:
         u = s % self.length - i * self.segment_length
         # right of a heading h in a y-down map is h + 90 degrees
         return (px + math.cos(h) * u - math.sin(h) * d, py + math.sin(h) * u + math.cos(h) * d)
+
+
+def build_track(game_cfg: Dict[str, Any], name: str) -> "Track":
+    """Track `name` with the shared settings from `track:` plus its own from `tracks:`."""
+    cfg = dict(game_cfg["track"])
+    cfg.update({k: v for k, v in game_cfg["tracks"][name].items() if k in cfg})
+    return Track(cfg, LAYOUTS[name])
 
 
 class LapTimer:
