@@ -6,14 +6,21 @@ import pytest
 import yaml
 
 from game.physics import CarParams, CarState, is_stuck, recover, step, tire_force
-from game.track import LapTimer, Track, fmt_time, wrap_angle
+from game.track import LAYOUTS, LapTimer, build_track, fmt_time, wrap_angle
 
 CFG = yaml.safe_load((Path(__file__).parent.parent / "config.yaml").read_text())["game"]
 
 
-@pytest.fixture(scope="module")
-def track():
-    return Track(CFG["track"])
+# the tightest corner each track may have (m): hard is meant to be twisty
+MIN_RADIUS = {"easy": 100, "medium": 40, "hard": 30}
+
+
+@pytest.fixture(scope="module", params=list(LAYOUTS))
+def track(request):
+    """Every test that takes `track` runs once per circuit."""
+    t = build_track(CFG, request.param)
+    t.name = request.param
+    return t
 
 
 @pytest.fixture(scope="module")
@@ -46,7 +53,20 @@ def test_track_is_a_closed_loop(track):
 
 def test_track_corners_are_drivable(track):
     tightest_radius = 1 / max(abs(seg.curve) for seg in track.segments)
-    assert tightest_radius > 40
+    assert tightest_radius > MIN_RADIUS[track.name]
+
+
+def test_track_never_crosses_itself(track):
+    pts = track.points
+    gap = int(60 / track.segment_length)  # neighbors along the road are allowed to be close
+    for i in range(0, len(pts), 3):
+        for j in range(i + gap, len(pts) - (gap - i if i < gap else 0), 3):
+            assert math.dist(pts[i], pts[j]) > 2 * track.road_half + 10
+
+
+def test_each_track_uses_its_own_settings():
+    widths = {name: build_track(CFG, name).road_half * 2 for name in LAYOUTS}
+    assert widths["easy"] > widths["medium"] > widths["hard"]
 
 
 def test_elevation_closes_and_wraps(track):

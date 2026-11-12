@@ -5,7 +5,7 @@ import pytest
 import yaml
 
 from game.assist import apply_corner_assist, corner_speed_limit
-from game.track import Track
+from game.track import build_track
 
 CFG = yaml.safe_load((Path(__file__).parent.parent / "config.yaml").read_text())["game"]
 ASSIST = CFG["corner_assist"]
@@ -47,7 +47,7 @@ def test_player_fist_brake_is_kept():
 
 
 def test_real_track_limits_are_sensible():
-    track = Track(CFG["track"])
+    track = build_track(CFG, "medium")
     limits = [corner_speed_limit(track, s, ASSIST) for s in range(0, int(track.length), 20)]
     finite = [v for v in limits if v != math.inf]  # long straights may see no corner yet
     assert len(finite) > len(limits) // 2

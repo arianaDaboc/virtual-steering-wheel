@@ -4,7 +4,7 @@ import pytest
 
 from calibration import (Calibration, CalibrationSession, load_calibration,
                          save_calibration)
-from steering import SteeringProcessor
+from steering import SteeringProcessor, balance_spans
 
 FPS = 30
 
@@ -122,12 +122,34 @@ def test_load_broken_file(tmp_path, content):
 
 # ---- steering with a calibrated range ----
 def test_asymmetric_range_reaches_full_lock_on_both_sides():
-    p = SteeringProcessor(max_angle_deg=45.0, deadzone=0.0, min_cutoff=1.0, beta=0.02)
+    p = SteeringProcessor(max_angle_deg=45.0, deadzone=0.0, min_cutoff=1.0, beta=0.02,
+                          max_span_ratio=2.0)
     p.apply_calibration(Calibration(0.0, 20.0, 40.0))
     # a 20 deg left turn is already full lock, a 20 deg right turn only half
     assert p.update((0, 0), (100, -100 * 0.36397), 0.0) == pytest.approx(-1.0, abs=1e-3)
     p.filter.reset()
     assert p.update((0, 0), (100, 100 * 0.36397), 1.0) == pytest.approx(0.5, abs=1e-3)
+
+
+def test_very_different_sides_are_evened_out():
+    # measured on a real user: the right hand left the image, so right looked half as far
+    left, right = balance_spans(47.53, 23.43, 1.2)
+    assert left / right == pytest.approx(1.2)
+    assert left * right == pytest.approx(47.53 * 23.43)  # same geometric mean
+
+
+def test_similar_sides_are_kept_as_measured():
+    assert balance_spans(30.0, 33.0, 1.2) == (30.0, 33.0)
+    assert balance_spans(30.0, 30.0, 1.0) == (30.0, 30.0)
+
+
+def test_balanced_spans_are_used_but_the_measured_ones_are_saved():
+    p = SteeringProcessor(max_angle_deg=45.0, deadzone=0.0, min_cutoff=1.0, beta=1.0,
+                          max_span_ratio=1.0)
+    p.apply_calibration(Calibration(0.0, 20.0, 45.0))
+    assert p.spans_in_use == pytest.approx((30.0, 30.0))
+    cal = p.current_calibration()
+    assert (cal.left_span_deg, cal.right_span_deg) == (20.0, 45.0)
 
 
 def test_quick_recenter_keeps_the_range():
@@ -138,3 +160,24 @@ def test_quick_recenter_keeps_the_range():
     cal = p.current_calibration()
     assert cal.left_span_deg == 20.0 and cal.right_span_deg == 40.0
     assert cal.neutral_deg != 0.0
+
+
+# ---- live sensitivity ----
+def test_sensitivity_is_saved_and_loaded(tmp_path):
+    path = tmp_path / "calibration.json"
+    save_calibration(Calibration(1.0, 30.0, 32.0, 1.4), path)
+    assert load_calibration(path).sensitivity == 1.4
+
+
+def test_old_files_without_sensitivity_still_load(tmp_path):
+    path = tmp_path / "calibration.json"
+    path.write_text(json.dumps({"neutral_deg": 2.0, "left_span_deg": 30, "right_span_deg": 30}))
+    assert load_calibration(path).sensitivity is None
+
+
+def test_new_calibration_keeps_the_chosen_sensitivity():
+    p = SteeringProcessor(max_angle_deg=45.0, deadzone=0.0, min_cutoff=1.0, beta=1.0, gain=1.3)
+    p.apply_calibration(Calibration(0.0, 30.0, 30.0, 1.7))
+    p.apply_calibration(Calibration(5.0, 25.0, 25.0))  # a fresh session has no sensitivity
+    assert p.gain == 1.7
+    assert p.current_calibration().sensitivity == 1.7
