@@ -7,22 +7,26 @@ camera:
   buffer_size: 1            # 1 frame: stops DirectShow from queueing stale frames
   max_read_failures: 30     # consecutive failed reads tolerated before quitting
   mirror: true              # flip horizontally so moving right looks right
+  fps: 30
+  exposure: null            # null = automatic. If the FPS drops to ~15 in dim light, try -5
+                            # or -6 (DirectShow: 2^value seconds; lower = darker but faster)
 
 tracking:
   max_num_hands: 2
   model_complexity: 0       # 0 = fastest MediaPipe model
-  min_detection_confidence: 0.6
-  min_tracking_confidence: 0.5
+  min_detection_confidence: 0.5
+  min_tracking_confidence: 0.3   # low: keeps following a hand that is partly out of frame
   palm_landmark: 9          # base of the middle finger: stable palm center
 
 steering:
   max_angle_deg: 45.0       # full lock when no left/right range is calibrated
   deadzone: 0.05            # fraction of full range ignored around center (0..1)
   min_cutoff: 1.0           # One Euro: lower = smoother but laggier
-  beta: 0.02                # One Euro: higher = reacts faster to quick moves
+  beta: 1.0                 # One Euro: higher = reacts faster to quick moves
   d_cutoff: 1.0             # One Euro: cutoff for the speed estimate
-  response_exponent: 1.15   # >1 = gentler near the center, full lock unchanged
-  gain: 1.4                 # full lock at 1/1.4 = 70% of the calibrated turn
+  response_exponent: 1.0    # >1 = gentler near the center, full lock unchanged
+  gain: 1.3                 # starting sensitivity: full lock at 1/1.3 = 77% of the calibrated turn
+  max_span_ratio: 1.2       # the calibrated left/right ranges may differ by at most 20%
 
 calibration:
   file: calibration.json    # saved next to main.py; delete it to recalibrate on start
@@ -33,12 +37,18 @@ calibration:
   max_jump_deg: 8.0         # a frame this far from the pose counts as movement
   motion_frames: 3          # that many in a row = real movement (fewer = glitch)
 
+sensitivity:                # live adjustment with [ and ], saved with the calibration
+  step: 0.1
+  min: 0.5
+  max: 2.5
+
 gestures:
   max_extended_fingers_for_fist: 1
 
 controller:
   output: auto              # auto (gamepad, then keyboard) | gamepad | keyboard | none | game
   auto_throttle: 0.6        # constant throttle while not braking (0..1)
+  lost_hands_hold: 0.4      # s; a short tracking dropout keeps the last inputs, then neutral
   keyboard:                 # used when output is keyboard, or auto without ViGEmBus
     left: a
     right: d
@@ -49,14 +59,38 @@ controller:
 
 game:                       # built-in 3D test track (--output game)
   window_title: "Virtual Steering Wheel - test track"
-  fps: 60                   # game redraw rate, independent of the camera
+  fps: 60                   # redraw rate when vsync is not available
+  vsync: true               # sync redraws with the monitor: no stutter from uneven frames
+  default_track: medium     # selected in the menu on start: easy | medium | hard
+  theme: sunset             # sunset | day (T switches in the game)
+  input_smoothing: 0.04     # s; eases the 30 Hz steering steps into a smooth turn
   width: 1280
   height: 720
   preview_width: 300        # camera preview in the top-right corner
-  hud_max_kmh: 200          # full speed bar
+  hud_max_kmh: 200          # end of the speedometer scale
   max_dt: 0.1               # longest frame the physics will simulate at once, s
   stuck_angle_deg: 100      # facing this far from the road direction...
   stuck_seconds: 1.0        # ...for this long: put the car back on the road
+
+  performance:              # keeps the game smooth on a slow computer (game/pacing.py)
+    budget_ms: 11           # physics + drawing above this: draw less far scenery
+    comfortable_ms: 5       # below this: bring the scenery back
+    patience: 2.0           # s a condition must last before anything changes
+    smoothing: 0.05         # weight of the newest frame in the averages
+    scenery_levels: [150, 110, 80, 55]   # segments of roadside scenery, best first
+    vsync_min_fps: 40       # slower than this with little work = vsync is stalling: turn it off
+
+  menu:                     # start screen: turn the wheel to choose, hold a fist to start
+    select_threshold: 0.5   # |steer| above this moves to the next card
+    rearm_threshold: 0.2    # back under this before the next move
+    start_hold: 1.0         # s of fist (or brake) to start
+    attract_speed: 22       # m/s the camera drives along the track behind the menu
+
+  hud:
+    wheel_radius: 78        # px, steering wheel at the bottom center
+    wheel_turn_deg: 90      # wheel rotation at full lock
+    gauge_radius: 88        # px, speedometer at the bottom right
+    pedal_height: 100       # px, gas and brake bars next to the wheel
 
   corner_assist:            # brakes for corners automatically; you only steer
     enabled: true
@@ -69,10 +103,10 @@ game:                       # built-in 3D test track (--output game)
 
   view:
     fov_deg: 62
-    horizon: 0.42           # horizon height as a fraction of the window
-    camera_height: 2.1      # m above the road
+    horizon: 0.40           # horizon height as a fraction of the window
+    camera_height: 1.4      # m above the road (low, so the car sits above the steering wheel)
     camera_back: 6.5        # m behind the car
-    camera_yaw_lag: 0.35    # s; the chase camera swings after the car
+    camera_yaw_lag: 0.2     # s; the chase camera swings after the car
     near_clip: 0.6          # m
     draw_distance: 150      # segments
     fog_start: 120          # m; fades to the haze color at the draw distance
@@ -84,6 +118,7 @@ game:                       # built-in 3D test track (--output game)
     car_max_yaw: 0.6        # rad; the widest angle the car sprite shows
     smoke_slip: 0.14        # rad of tire slip where smoke starts
     max_particles: 80
+    sprite_cache_px: 140    # plants up to this height are drawn once and then copied
     start_line_cells: 12
 
   track:
@@ -105,6 +140,31 @@ game:                       # built-in 3D test track (--output game)
       tree_density: 0.35    # chance of a tree per segment and side
       tree_min_offset: 6.0  # m beyond the curb
       tree_max_offset: 40.0
+
+  tracks:                   # per-track settings; they override the ones in track:
+    easy:
+      label: Easy
+      blurb: Wide road, gentle curves
+      road_width: 13.0
+      hills:
+        - [5.0, 1, 0.0]
+        - [2.0, 2, 1.0]
+    medium:
+      label: Medium
+      blurb: Fast and slow corners
+      road_width: 11.0
+      hills:
+        - [9.0, 1, 0.0]
+        - [4.0, 3, 1.0]
+        - [2.0, 5, 2.0]
+    hard:
+      label: Hard
+      blurb: Narrow, twisty, hilly
+      road_width: 9.5
+      hills:
+        - [12.0, 1, 0.0]
+        - [6.0, 3, 1.0]
+        - [3.0, 7, 2.0]
 
   car:                      # a mid-size rear-wheel-drive road car
     mass: 1250              # kg
@@ -145,5 +205,9 @@ overlay:
   bar_margin: 20
   fps_smoothing: 0.1        # weight of the newest frame in the FPS average
   camera_wait: 0.5          # s; the OpenCV window still handles keys if the camera stalls
+  low_hands_warning: 0.8    # palm lower than this share of the image height -> warning
+  warning_interval: 3.0     # s between repeated warnings in the game window
+  low_fps_warning: 20       # camera FPS below this...
+  low_fps_seconds: 2.0      # ...for this long -> "camera is slow" warning
   panel_alpha: 0.6          # darkness of the calibration panel background
   panel_height: 120

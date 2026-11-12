@@ -8,11 +8,15 @@ QUIT_KEY = -2  # returned by show() when the user closes the window
 
 
 class Display(Protocol):
-    # seconds between redraws, or None = redraw only when a new camera frame arrives
+    # seconds between redraws; 0 = show() itself waits for the screen (vsync);
+    # None = redraw only when a new camera frame arrives. May change while running.
     refresh_interval: Optional[float]
 
     def show(self, frame: np.ndarray, large: bool = False) -> int:
         """Show the frame and return the pressed key code (or QUIT_KEY)."""
+
+    def notify(self, text: str) -> None:
+        """Show a short message to the user (for example a changed setting)."""
 
     def close(self) -> None:
         """Close the window."""
@@ -33,6 +37,9 @@ class CvWindow:
         if cv2.getWindowProperty(self.name, cv2.WND_PROP_VISIBLE) < 1:
             return QUIT_KEY
         return key
+
+    def notify(self, text: str) -> None:
+        print(f"[i] {text}")  # the OpenCV window has no room for messages
 
     def close(self) -> None:
         cv2.destroyAllWindows()

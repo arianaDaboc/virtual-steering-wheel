@@ -16,6 +16,7 @@ class Calibration:
     neutral_deg: float
     left_span_deg: Optional[float] = None    # neutral -> full left lock (positive)
     right_span_deg: Optional[float] = None   # neutral -> full right lock (positive)
+    sensitivity: Optional[float] = None      # steering gain the user picked with [ and ]
 
 
 @dataclass(frozen=True)
@@ -162,6 +163,7 @@ def load_calibration(path: Path) -> Optional[Calibration]:
         data = json.loads(path.read_text(encoding="utf-8"))
         return Calibration(float(data["neutral_deg"]),
                            _optional_float(data.get("left_span_deg")),
-                           _optional_float(data.get("right_span_deg")))
+                           _optional_float(data.get("right_span_deg")),
+                           _optional_float(data.get("sensitivity")))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None

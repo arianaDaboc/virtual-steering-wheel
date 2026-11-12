@@ -3,7 +3,7 @@
 Everything here is pure logic, so it can be tested without a camera.
 """
 import math
-from typing import Optional, Sequence
+from typing import Optional, Sequence, Tuple
 
 from calibration import Calibration
 
@@ -83,35 +83,56 @@ def clamp(value: float, low: float = -1.0, high: float = 1.0) -> float:
     return max(low, min(high, value))
 
 
+def balance_spans(left: float, right: float, max_ratio: float) -> Tuple[float, float]:
+    """Bring the left and right ranges closer if one is much bigger than the other.
+
+    A calibration can measure a short side when a hand leaves the camera
+    image, and then that side reaches full lock much sooner (it feels too
+    sensitive while the other side feels late). The spans keep their
+    geometric mean but may differ by at most `max_ratio` (1.0 = always equal).
+    """
+    ratio = max(left, right) / min(left, right)
+    if ratio <= max_ratio:
+        return left, right
+    mean = math.sqrt(left * right)
+    big, small = mean * math.sqrt(max_ratio), mean / math.sqrt(max_ratio)
+    return (big, small) if left > right else (small, big)
+
+
 class SteeringProcessor:
     """Turns two palm positions into a steering value in [-1, 1].
 
     Full lock is `max_angle_deg` away from neutral on each side, unless a
     calibration measured the user's own left/right range. The two sides can
-    differ, because people rarely turn exactly as far both ways.
+    differ, because people rarely turn exactly as far both ways, but only by
+    `max_span_ratio` (see `balance_spans`).
     """
 
     def __init__(self, max_angle_deg: float, deadzone: float,
                  min_cutoff: float, beta: float, d_cutoff: float = 1.0,
-                 response_exponent: float = 1.0, gain: float = 1.0) -> None:
+                 response_exponent: float = 1.0, gain: float = 1.0,
+                 max_span_ratio: float = 1.2) -> None:
         self.max_angle_deg = max_angle_deg
         self.gain = gain  # full lock at 1/gain of the calibrated turn
         self.deadzone = deadzone
         self.response_exponent = response_exponent
         self.filter = OneEuroFilter(min_cutoff, beta, d_cutoff)
         self.neutral_offset = 0.0
+        self.max_span_ratio = max_span_ratio
+        # measured ranges (saved as they are) and the balanced ones in use
         self.left_span_deg: Optional[float] = None   # None = use max_angle_deg
         self.right_span_deg: Optional[float] = None
+        self._spans = (max_angle_deg, max_angle_deg)
         self.last_raw_angle: Optional[float] = None
 
     def update(self, left_pt: Sequence[float], right_pt: Sequence[float], t: float) -> float:
         """Process one frame and return the steering value."""
         self.last_raw_angle = steering_angle_deg(left_pt, right_pt)
         offset = self.last_raw_angle - self.neutral_offset
-        span = self.right_span_deg if offset >= 0 else self.left_span_deg
+        span = self._spans[1] if offset >= 0 else self._spans[0]
         # gain > 1: full lock comes before the hands reach the calibrated
         # maximum, which people rarely turn to while actually driving
-        value = clamp(self.gain * offset / (span or self.max_angle_deg))
+        value = clamp(self.gain * offset / span)
         value = self.filter(value, t)
         return response_curve(apply_deadzone(value, self.deadzone), self.response_exponent)
 
@@ -120,11 +141,24 @@ class SteeringProcessor:
         self.neutral_offset = cal.neutral_deg
         self.left_span_deg = cal.left_span_deg
         self.right_span_deg = cal.right_span_deg
+        if cal.left_span_deg is None or cal.right_span_deg is None:
+            self._spans = (self.max_angle_deg, self.max_angle_deg)
+        else:
+            self._spans = balance_spans(cal.left_span_deg, cal.right_span_deg,
+                                        self.max_span_ratio)
+        if cal.sensitivity is not None:  # a fresh calibration keeps the current one
+            self.gain = cal.sensitivity
         self.filter.reset()
+
+    @property
+    def spans_in_use(self) -> Tuple[float, float]:
+        """(left, right) range in degrees after balancing."""
+        return self._spans
 
     def current_calibration(self) -> Calibration:
         """The calibration in use, ready to be saved."""
-        return Calibration(self.neutral_offset, self.left_span_deg, self.right_span_deg)
+        return Calibration(self.neutral_offset, self.left_span_deg, self.right_span_deg,
+                           self.gain)
 
     def calibrate(self, raw_angle: Optional[float] = None) -> bool:
         """Treat `raw_angle` (default: the last measured angle) as straight ahead.
