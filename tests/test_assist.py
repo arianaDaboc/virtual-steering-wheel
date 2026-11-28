@@ -4,11 +4,12 @@ from pathlib import Path
 import pytest
 import yaml
 
-from game.assist import apply_corner_assist, corner_speed_limit
+from game.assist import apply_corner_assist, corner_speed_limit, straighten
 from game.track import build_track
 
 CFG = yaml.safe_load((Path(__file__).parent.parent / "config.yaml").read_text())["game"]
 ASSIST = CFG["corner_assist"]
+STRAIGHT = CFG["straighten"]
 
 
 class OneCorner:
@@ -53,3 +54,19 @@ def test_real_track_limits_are_sensible():
     assert len(finite) > len(limits) // 2
     assert min(finite) > 15                        # every corner can be taken above 54 km/h
     assert min(finite) < 40                        # but the corners do slow the car down
+
+
+# ---- straightening assist ----
+def test_hands_at_the_center_steer_the_car_back_in_line():
+    assert straighten(0.0, 0.1, 0.0, STRAIGHT) < 0    # pointing right of the road: steer left
+    assert straighten(0.0, -0.1, 0.0, STRAIGHT) > 0
+    assert straighten(0.0, 0.0, 0.0, STRAIGHT) == 0.0  # already straight: nothing to do
+
+
+def test_straightening_never_fights_real_steering():
+    assert straighten(STRAIGHT["fade"], 0.3, 0.0, STRAIGHT) == STRAIGHT["fade"]
+    assert straighten(-0.8, -0.3, 0.0, STRAIGHT) == -0.8
+
+
+def test_straightening_is_gentle_even_after_a_spin():
+    assert abs(straighten(0.0, 2.0, 0.0, STRAIGHT)) == pytest.approx(STRAIGHT["max"])

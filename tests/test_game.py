@@ -64,6 +64,15 @@ def test_track_never_crosses_itself(track):
             assert math.dist(pts[i], pts[j]) > 2 * track.road_half + 10
 
 
+def test_road_direction_is_continuous_and_makes_one_full_turn(track):
+    step = 0.5
+    turns = [track.direction(k * step) for k in range(int(track.length / step))]
+    biggest = max(abs(b - a) for a, b in zip(turns, turns[1:]))
+    assert biggest < 0.03                                   # no jump at segment edges
+    end = track.direction(track.length - 1e-6)
+    assert end == pytest.approx(2 * math.pi, abs=1e-3)      # one lap = one full turn
+
+
 def test_each_track_uses_its_own_settings():
     widths = {name: build_track(CFG, name).road_half * 2 for name in LAYOUTS}
     assert widths["easy"] > widths["medium"] > widths["hard"]
@@ -164,6 +173,12 @@ def steady_lateral_g(params, speed, steer):
 def test_full_hands_use_the_grip_at_any_speed(params, speed):
     # with the steering assist, full lock means "the tightest turn the tires hold"
     assert 0.75 < steady_lateral_g(params, speed, 1.0) < 1.05
+
+
+def test_full_lock_at_low_speed_is_not_a_tiny_circle(params):
+    # 0.9 g at 8 m/s would be a 7 m circle; the turn is limited to the configured radius
+    radius = 8.0 ** 2 / (steady_lateral_g(params, 8, 1.0) * 9.81)
+    assert radius > 0.85 * params.steer_min_radius
 
 
 def test_half_hands_give_a_gentler_turn(params):
