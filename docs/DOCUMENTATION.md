@@ -6,7 +6,7 @@ November 2026 · [Back to the README](../README.md) · [PDF version](Virtual-Ste
 
 Virtual Steering Wheel turns an ordinary laptop webcam into an analog steering wheel for racing games: the player holds both hands as if gripping a wheel, and tilting them steers the car. Hand landmarks come from MediaPipe Hands, and the steering angle is the slope of the line between the two palm centers. That angle is calibrated per user, smoothed with a One Euro filter, and sent to the game through a virtual Xbox 360 controller, a keyboard fallback, or a built-in 3D test track. A fist on either hand brakes; throttle is automatic.
 
-The built-in track is a pseudo-3D racing game with three circuits (easy, medium, hard), two visual themes and a dynamic bicycle-model car (Pacejka tires, friction circle, weight transfer). The track is chosen with the hands from a start menu. Driver assists keep the car controllable with imprecise hand input. The system runs on a CPU-only Windows laptop, redraws the game in sync with the monitor independent of tracking speed, and is covered by 131 automated tests that need no camera.
+The built-in track is a pseudo-3D racing game with three circuits (easy, medium, hard), two visual themes and a dynamic bicycle-model car (Pacejka tires, friction circle, weight transfer). The track is chosen with the hands from a start menu. Driver assists keep the car controllable with imprecise hand input. The system runs on a CPU-only Windows laptop, redraws the game in sync with the monitor independent of tracking speed, and is covered by 146 automated tests that need no camera.
 
 ## 1. Introduction and objectives
 
@@ -98,7 +98,7 @@ The camera thread reads frames and runs MediaPipe; the main loop turns the newes
 | `display.py` | OpenCV window and the `Display` interface |
 | `overlay.py` | HUD and calibration panel drawing |
 | `metrics.py` | Camera FPS and capture-to-output latency |
-| `game/` | 3D test track: `track`, `physics`, `assist`, `render`, `themes`, `menu`, `hud`, `pacing`, `app` |
+| `game/` | 3D test track: `track`, `physics`, `assist`, `render`, `themes`, `menu`, `hud`, `car_art`, `pacing`, `app` |
 | `config.yaml` | Every tunable value |
 
 ## 5. Hand tracking and steering angle
@@ -153,7 +153,7 @@ In the shaded part the hands are still and the filtered value barely moves; duri
 s' = \operatorname{sign}(s)\,\frac{|s| - d}{1 - d}
 ```
 
-**Response curve.** An optional curve s'' = sign(s')·|s'|^k can make small movements gentler while keeping full lock at 1.0. It is off by default (k = 1.0): testing with a camera showed that a gentler center made the car feel slow to turn.
+**Response curve.** An optional curve s'' = sign(s')·|s'|^k can make small movements gentler while keeping full lock at 1.0. The project uses k = 1.5, so a quarter of the range gives 12% steering. With k = 1.0 small hand movements moved the car too much; a first attempt at a gentler curve had felt slow, but that was caused by the input lag fixed later.
 
 ## 7. Calibration
 
@@ -253,13 +253,13 @@ The tests check, for every track, that it closes into a 360° loop, never crosse
 
 **Lap timing.** A lap counts when the car crosses from the last quarter of the track into the first, and only if it passed the halfway point, so reversing over the line does nothing. Only clean laps (never off the road) can set the best time, which is kept for each track while the program runs.
 
-**Pseudo-3D rendering** (`game/render.py`). This is the technique of classic arcade racers: no 3D engine, only projected 2D polygons. A chase camera sits 6.5 m behind and 1.4 m above the car. For each of the next 150 segments, the near and far edges are projected with a pinhole camera model:
+**Pseudo-3D rendering** (`game/render.py`). This is the technique of classic arcade racers: no 3D engine, only projected 2D polygons. A camera sits 6.5 m behind and 1.4 m above the car and follows the road. For each of the next 150 segments, the near and far edges are projected with a pinhole camera model:
 
 ```math
 x_{screen} = c_x + \frac{f\,x}{z}, \qquad y_{screen} = y_{horizon} - \frac{f\,(y - y_{cam})}{z}
 ```
 
-Curves come from shifting the road center a little more on each segment, according to its curvature. Hills come from each segment's elevation. The segments are drawn from far to near (the painter's algorithm), so nearer road and hills cover what is behind them. Distance fog blends colors toward the theme's haze color, two mountain layers and the sun scroll with parallax as the car turns, and the car sprite is pre-drawn at 11 yaw angles so slides are visible. Tire smoke and dust appear when the tires slip or the car is on grass.
+Curves come from shifting the road center a little more on each segment, according to its curvature. Hills come from each segment's elevation. The segments are drawn from far to near (the painter's algorithm), so nearer road and hills cover what is behind them. Distance fog blends colors toward the theme's haze color, two mountain layers and the sun scroll with parallax as the car turns, and the car is pre-drawn at 21 angles so turns and slides are visible. Tire smoke and dust appear when the tires slip or the car is on grass.
 
 **Themes** (`game/themes.py`). A theme is only data: sky gradient stops, sun colors and size, fog, ground, road and curb colors, the plants and the HUD accent color. The renderer builds the sky, the sun (with a soft glow, and horizontal cuts in the retro sunset style) and the mountain strips once when the theme changes, so switching with `T` costs nothing per frame. Two themes are included, Sunset (the default) and Day.
 
@@ -270,6 +270,10 @@ Curves come from shifting the road center a little more on each segment, accordi
 **HUD** (`game/hud.py`). A three-spoke sport steering wheel at the bottom center turns with the steering value (90° at full lock), with the brake bar on its left and the gas bar on its right. A round speedometer is at the bottom right, the lap panel at the top left, and the minimap at the bottom left. The static art (wheel, gauge face, track outlines) is drawn once at twice the size and scaled down for smooth edges; each frame only rotates the wheel and draws the needle, bars and text.
 
 **Smooth frames.** Screen recordings showed the game slightly jerky even at 57 FPS. On a 60 Hz monitor, a game that is not synced to the display shows some images for one refresh and others for two, so the motion stutters. The window now asks for vsync, and `flip()` waits for the monitor's refresh, so every frame is shown for the same time. The main loop then does not wait on its own timer. If the system refuses vsync, or `flip()` returns without waiting, the game falls back to its own 60 FPS timer. 
+
+**Camera and road stability.** Two problems made the road look jerky in screen recordings even at more than 100 FPS. First, the road is a chain of straight 4 m segments, and the view was rebuilt from the start of the segment the camera stood in. In a corner the whole road therefore snapped sideways each time the camera entered a new segment, about 7 times a second at 100 km/h, by up to 36 px at 40 m ahead. Now the first segment is drawn from the camera's exact position inside it and only the rest of its bend is applied, and the horizon follows a direction that grows smoothly inside a segment (`Track.direction`). The largest frame-to-frame step in the same test is now 0.8 px. Second, the camera was fixed behind the car, so steering swung the whole road while the car stayed in the middle. The camera now follows the road: it copies only 30% of the car's turn and 55% of its sideways position, with a short delay, so the car turns and moves across the screen and the road stays calm. The car body also turns a little with the steering value, and the car is never more than 2.6 m from the middle of the view, so it stays on screen even far off the road.
+
+**The car on screen and steering feel.** The car is a small 3D model made of boxes (body, cabin with windows, wheels, spoiler). At startup it is turned to 21 angles, projected with the same camera as the road, and its visible faces are filled, so a turned car shows its real side in the right perspective (`game/car_art.py`). An earlier hand-drawn version showed the wrong flank. The angle the car is shown at follows the hands: the steering value sets most of it (up to 24° at full lock, with small steering shown larger so every hand movement is visible), small wobbles of the real angle to the road are mostly hidden, and a slide or a spin is shown fully. Showing only the real angle looked wrong in two ways: in a long corner the car points along the road, so it stayed straight on screen while the hands were turned, and small corrections by the assists turned it for no visible reason. Camera tests also showed that a small hand movement sent the car too far: after a 0.4 s nudge the car kept pointing 3 to 4° off the road and drifted about 1.5 m every second until the player corrected it. Three changes fixed this. A straightening assist (`game.straighten`) steers the car back in line with the road while the hands are near the center and fades out completely once they turn past 0.25, the way a real steering wheel centers itself; after the same nudge the car now settles 1.9 m to the side and parallel to the road. The response curve exponent went from 1.0 to 1.5, so a quarter turn of the hands gives 12% steering and full lock is unchanged. And at low speed full lock is never a tighter turn than 25 m, because 0.9 g at 30 km/h would be an 8 m circle. These changes alone made the car feel as if it would not turn: the corner speed assist keeps the car at two thirds of its grip in a corner, and asking for that much grip took about 28° of hand rotation in a normal corner and 36° in the hardest. The game therefore multiplies the steering value by 2.4 (`game.steer_boost`), so the car reaches full lock at 42% of the steering value. A normal corner now takes about 17° of hand rotation and the hardest 21°, measured by inverting the hand pipeline for the steering a clean lap needs.
 
 **Staying smooth on a slow computer** (`game/pacing.py`). MediaPipe competes with the game for the CPU, so the drawing has to be cheap and the game has to adapt:
 
@@ -347,7 +351,7 @@ All tunable values are in `config.yaml`, each with a comment; the code contains 
 | --- | --- | --- |
 | `camera` | Camera index, resolution, frame rate, exposure, mirroring, buffer size | `index: 0`, 640×480, `fps: 30`, `exposure: null` (automatic), `mirror: true` |
 | `tracking` | MediaPipe settings | 2 hands, `model_complexity: 0`, detection confidence 0.5, tracking confidence 0.3 (keeps following a hand that is partly out of view) |
-| `steering` | Angle range, filter, dead zone, response | `deadzone: 0.05`, `min_cutoff: 1.0`, `beta: 1.0`, `response_exponent: 1.0`, `gain: 1.3`, `max_span_ratio: 1.2` |
+| `steering` | Angle range, filter, dead zone, response | `deadzone: 0.05`, `min_cutoff: 1.0`, `beta: 1.0`, `response_exponent: 1.5`, `gain: 1.3`, `max_span_ratio: 1.2` |
 | `calibration` | Guided session rules | `hold_seconds: 3.0`, `min_span_deg: 15`, `max_spread_deg: 4` |
 | `gestures` | Fist rule | `max_extended_fingers_for_fist: 1` |
 | `controller` | Output choice, throttle, keyboard keys | `output: auto`, `auto_throttle: 0.6`, keys W/A/S/D |
@@ -358,18 +362,18 @@ Typical adjustments: raise `gain` if the steering feels too weak, lower it if it
 
 ## 13. Testing and validation
 
-The project has 131 automated pytest tests, all passing in about three seconds, and none of them needs a camera. Hand tracking and the camera are replaced by fakes, so the tests check the logic itself.
+The project has 146 automated pytest tests, all passing in about three seconds, and none of them needs a camera. Hand tracking and the camera are replaced by fakes, so the tests check the logic itself.
 
 | Test file | Tests | What it checks |
 | --- | --- | --- |
-| `test_game.py` | 48 | For each of the three tracks: closes into a 360° loop, never crosses itself, scenery off the road, a full clean lap with only steering; per-track settings; lap rules; tire curve; realistic acceleration and braking; grip about 0.9 g; steering assist proportional to the hands; stability after a full-lock jab; spin recovery |
+| `test_game.py` | 52 | For each of the three tracks: closes into a 360° loop, road direction without jumps, never crosses itself, scenery off the road, a full clean lap with only steering; per-track settings; lap rules; tire curve; realistic acceleration and braking; grip about 0.9 g; steering assist proportional to the hands; stability after a full-lock jab; full lock at low speed is not a tiny circle; spin recovery |
 | `test_steering.py` | 18 | Angle sign and value; dead zone without a jump; clamping; One Euro filter (smoothing, convergence, jitter reduction, reset); calibration offset; gain; response curve |
 | `test_calibration.py` | 23 | Full session; glitches ignored; movement restarts a step; drift rejected; too-small turns rejected; skip; save/load, including broken files; saved sensitivity; very different left/right ranges evened out |
 | `test_controller.py` | 9 | Neutral on close; keyboard thresholds; only key changes sent; brake wins over throttle |
 | `test_menu.py` | 7 | One card per turn; stops at the ends; a fist held for 1 s starts; a fist left over from the race must open first |
-| `test_game_window.py` | 7 | Runs the real window without a screen: menu, Enter starts the race, Esc back to the menu and quit, every theme draws, best lap kept per track, stalling vsync is switched off, a palm keeps its shape as it moves |
+| `test_game_window.py` | 15 | Runs the real window without a screen: menu, Enter starts the race, Esc back to the menu and quit, every theme draws, best lap kept per track, stalling vsync is switched off, a palm keeps its shape as it moves, the road does not jump at a segment edge, steering moves the car on screen, the car stays on screen off the road, a car picture for every angle, the car lines up with the road after a nudge, the car on screen turns with the hands, the steering boost |
 | `test_pacing.py` | 6 | Slow drawing drops far scenery step by step; one slow frame changes nothing; scenery returns only with time to spare; long frames with little work are blamed on vsync |
-| `test_assist.py` | 6 | Corner speed limit formula; the assist only slows the car; the fist brake is kept |
+| `test_assist.py` | 9 | Corner speed limit formula; the assist only slows the car; the fist brake is kept; straightening steers back in line, never fights real steering, stays gentle |
 | `test_gestures.py` | 4 | Open hand, fist, threshold |
 | `test_camera_worker.py` | 3 | Newest frame delivered; dead camera reported; thread stops |
 
@@ -396,6 +400,8 @@ py -3.12 -m venv venv; venv\Scripts\python.exe -m pip install -r requirements.tx
 ```
 
 `run.bat` starts the program with the Python from the virtual environment, so it does not need to be activated. For real games, install the ViGEmBus driver from its GitHub releases page.
+
+A one-minute demo video of the test track (calibration, menu, steering, braking, themes and the three circuits) is in [`docs/demo.mp4`](demo.mp4). It was recorded from the game with a scripted driver and drawn hands in the camera view.
 
 **Running**
 
