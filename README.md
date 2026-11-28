@@ -2,7 +2,10 @@
 
 Drive racing games with your bare hands: a webcam tracks both hands and turns them into an analog steering wheel, with no extra hardware.
 
-![Built-in 3D test track](docs/screenshot.png)
+![Driving the built-in 3D test track](docs/demo.gif)
+
+**[Watch the full 1-minute demo (MP4)](docs/demo.mp4)**: calibration, the track menu, steering, braking with a fist, themes and all three circuits.
+The demo was recorded from the built-in test track with a scripted driver; the hands in the camera view are drawn, so no webcam footage is shown.
 
 The full project documentation (architecture, algorithms, physics, testing), with diagrams and charts, is in [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md).
 
@@ -25,7 +28,7 @@ The full project documentation (architecture, algorithms, physics, testing), wit
   ![Start menu with the three tracks](docs/img/menu.png)
 
 - **Safe by design.** If the hands are lost, or on exit, Ctrl+C or a crash, the controller is reset to neutral, so no input stays stuck.
-- **Tested.** 131 pytest tests cover the steering math, filter, gestures, calibration, controller outputs, camera thread, the three tracks, car physics, the menu and the game window. None of them need a camera.
+- **Tested.** 146 pytest tests cover the steering math, filter, gestures, calibration, controller outputs, camera thread, the three tracks, car physics, the menu and the game window. None of them need a camera.
 
 ## Requirements
 
@@ -101,7 +104,7 @@ All tunable values (sensitivity, filter, dead zone, car physics, assists, colors
 
 ## Challenges and how I solved them
 
-**Latency and a stuttering game window.** MediaPipe takes most of each frame's time on a laptop CPU. At first the game redrew only when tracking finished a frame, so it moved at camera speed and felt choppy. I moved capture and tracking to a background thread that keeps only the newest result. The game now redraws at 60 FPS on its own clock and uses each new steering value as soon as it arrives. The HUD shows the real latency, from camera read to controller update. The game still looked a little jerky in recordings: it ran at 57 FPS on a 60 Hz monitor, so every few frames one image stayed on screen twice. Now it waits for the monitor's refresh (vsync), and every frame is shown for the same time. On my laptop that was not enough: drawing took too long next to MediaPipe, so frames were missed, and the palms wobbled because their lean depended on their screen position. I made drawing about 40% cheaper (the sky, sun and far mountains are one image, small plants are drawn once and then copied, texts are kept), fixed the palms, and added a governor that drops far scenery when frames get slow and turns vsync off if it stalls.
+**Latency and a stuttering game window.** MediaPipe takes most of each frame's time on a laptop CPU. At first the game redrew only when tracking finished a frame, so it moved at camera speed and felt choppy. I moved capture and tracking to a background thread that keeps only the newest result. The game now redraws at 60 FPS on its own clock and uses each new steering value as soon as it arrives. The HUD shows the real latency, from camera read to controller update. The game still looked a little jerky in recordings: it ran at 57 FPS on a 60 Hz monitor, so every few frames one image stayed on screen twice. Now it waits for the monitor's refresh (vsync), and every frame is shown for the same time. On my laptop that was not enough: drawing took too long next to MediaPipe, so frames were missed, and the palms wobbled because their lean depended on their screen position. I made drawing about 40% cheaper (the sky, sun and far mountains are one image, small plants are drawn once and then copied, texts are kept), fixed the palms, and added a governor that drops far scenery when frames get slow and turns vsync off if it stalls. The road still looked jerky in corners at over 100 FPS, and that turned out to be a drawing bug: the view was rebuilt from the start of each 4 m road segment, so the road snapped sideways about 7 times a second. Drawing the first segment from the camera's exact position fixed it (36 px jumps became 0.8 px). I also changed the camera to follow the road and not the car, so steering turns the car on screen and the road stays calm.
 
 **Landmark jitter.** Raw landmarks shake by a few pixels even when the hands are still, so the wheel trembled. A plain moving average fixed the shaking but added lag. The One Euro filter adapts its cutoff to the speed of the signal: it smooths heavily when the hands are still and lightly when they move fast. Its first tuning (beta 0.02) was too timid and still lagged about 130 ms, which made drivers over-correct and swerve; with beta 1.0 the lag is one camera frame. A small dead zone, rescaled so there is no jump at its edge, keeps the car straight at rest.
 
@@ -114,6 +117,7 @@ All tunable values (sensitivity, filter, dead zone, car physics, assists, colors
 - **Steering assist.** The hands now request a share of the front tires' grip. The assist inverts the Pacejka tire formula to find the exact slip angle for that grip, relative to where the front axle is actually moving. As a result, cornering force grows in proportion to the hands at every speed, and the tires never go past their peak.
 - **Stability control.** It brakes against excess yaw when the rear slides.
 - **Corner speed assist.** It looks down the road and brakes early enough for each corner (`v² = a_lat/κ + 2·a_brake·d`).
+- **Straightening assist.** After a small hand movement the car kept pointing a few degrees off the road and drifted sideways. With the hands near the center, the assist now lines the car up with the road again, like a real wheel centering itself, and it fades out as soon as the hands really steer.
 
 I validated each change with simulated drivers, including shaky hands and 120 ms of input lag, and kept the results as tests.
 
@@ -129,7 +133,7 @@ These numbers come from the test suite and from a headless run of the game:
 | Car: maximum cornering grip | ~0.9 g |
 | Steering assist: lateral grip at ¼ / ½ / full hands | 0.22 / 0.45 / 0.89 g, at 54, 90 and 126 km/h alike |
 | Simulated shaky-handed driver (noise + 120 ms lag) | full laps, 0% off track, 0 spins |
-| Automated tests | 131 passing |
+| Automated tests | 146 passing |
 
 Camera FPS and end-to-end latency depend on the webcam and CPU. Both are shown live in the HUD (`FPS` and `lat`).
 
@@ -161,13 +165,14 @@ Camera FPS and end-to-end latency depend on the webcam and CPU. Both are shown l
 ├── game/              # 3D test track
 │   ├── track.py       #   the three circuits: geometry, hills, scenery, lap timer
 │   ├── physics.py     #   bicycle model, tires, steering assist, ESC
-│   ├── assist.py      #   corner speed assist
+│   ├── assist.py      #   corner speed assist, straightening assist
 │   ├── render.py      #   pseudo-3D renderer
 │   ├── themes.py      #   sunset and day colors
+│   ├── car_art.py     #   the car as a small 3D model, drawn at every angle
 │   ├── menu.py        #   start menu logic (choose with the wheel, start with a fist)
 │   ├── pacing.py      #   keeps frames smooth: scenery detail and vsync fallback
 │   ├── hud.py         #   steering wheel, speedometer, lap panel, menu drawing
-│   └── app.py         #   window, menu and race states, chase camera
+│   └── app.py         #   window, menu and race states, camera
 ├── config.yaml        # every tunable value
 ├── docs/              # project documentation, figures and screenshots
 └── tests/             # pytest suite, no camera needed
