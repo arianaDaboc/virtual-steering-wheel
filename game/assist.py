@@ -1,4 +1,6 @@
-"""Corner speed assist: slows the car down for corners, like a braking assist.
+"""Driver assists that work on the inputs: corner speed and straightening.
+
+Corner speed assist: slows the car down for corners, like a braking assist.
 
 Why: with hand tracking the throttle is automatic and the brake is an
 on/off fist, so judging braking points is hard. Without help the car
@@ -32,6 +34,22 @@ def corner_speed_limit(track: Track, s: float, cfg: Dict[str, Any]) -> float:
             limit = min(limit, math.sqrt(a_lat / k + 2 * a_brake * d))
         d += cfg["step_m"]
     return limit
+
+
+def straighten(steer: float, psi: float, psi_rate: float, cfg: Dict[str, Any]) -> float:
+    """Steering after the straightening assist.
+
+    Hands are not precise: after a small correction the car keeps pointing a
+    little sideways and wanders off until the player notices. With the hands
+    near the center, this steers the car back in line with the road, the
+    way a real steering wheel centers itself. `psi` is the car's angle to
+    the road (rad), `psi_rate` how fast it changes. The help fades out as
+    the hands turn (`fade`), so real steering is never fought.
+    """
+    weight = max(0.0, 1.0 - abs(steer) / cfg["fade"])
+    align = -cfg["gain"] * psi - cfg["damping"] * psi_rate
+    align = max(-cfg["max"], min(cfg["max"], align))
+    return max(-1.0, min(1.0, steer + weight * align))
 
 
 def apply_corner_assist(throttle: float, brake: float, speed: float, limit: float,

@@ -13,22 +13,35 @@ from typing import Any, Dict, List, Sequence, Tuple
 
 import pygame
 
+from game.car_art import CarPainter
 from game.physics import CarState
 from game.themes import Color, Theme, gradient, lerp_color
 from game.track import Track
 
 CAR_BODY: Color = (196, 28, 36)
-CAR_DARK: Color = (120, 14, 20)
-GLASS: Color = (30, 38, 52)
-TYRE: Color = (22, 22, 24)
-TAIL: Color = (150, 0, 0)
-TAIL_ON: Color = (255, 50, 40)
 KEY: Color = (255, 0, 255)   # "transparent" color of the cached sprites (never used in the art)
 FOG_LEVELS = 48              # fog is applied in this many steps, so colors can be cached
 # plants: (width m, height m) of the box each one is drawn in
 PLANT_BOX = {"pine": (2.8, 9.2), "tree": (5.2, 7.0), "palm": (10.0, 11.2), "bush": (3.0, 1.6)}
 
 Projected = Tuple[float, float, float, float]  # screen x, screen y, half road width px, depth
+
+
+def car_view_yaw(steer: float, heading: float, slip: float, cfg: Dict[str, Any]) -> float:
+    """Angle (rad, + = nose right) at which the car is shown on screen.
+
+    The car on screen must answer the hands: turn them right and it turns
+    right, at once and by an amount you can see, also in a long corner where
+    the real car points along the road the whole time. So the steering value
+    sets most of the angle. Small steering is shown larger than it is
+    (`car_steer_yaw_exponent` < 1), because a few degrees would not be
+    visible. The real angle to the road is added on top: small wobbles of it
+    are mostly hidden (they looked random), while a slide or a spin shows fully.
+    """
+    hands = math.copysign(abs(steer) ** cfg["car_steer_yaw_exponent"], steer) * cfg["car_steer_yaw"]
+    calm = cfg["car_heading_calm"]
+    wobble = max(-calm, min(calm, heading))
+    return hands + (heading - wobble) + wobble * cfg["car_heading_share"] + slip * 0.5
 
 
 class Renderer:
@@ -43,11 +56,15 @@ class Renderer:
         self.scenery_segments = cfg["draw_distance"]  # lowered by the game when frames get slow
         self.set_theme(theme)
         self.car_px_w = int(cfg["car_width_m"] * self.focal / cfg["camera_back"])
-        self.car_sprites = {(k, brake): self._make_car(k, brake)
-                            for k in range(cfg["car_yaw_buckets"]) for brake in (False, True)}
+        # the car at every angle it can be seen from, with and without brake lights
+        painter = CarPainter(self.focal, cfg["camera_back"], cfg["camera_height"])
+        n = cfg["car_yaw_buckets"]
+        self.car_sprites = {(k, brake): painter.paint((k / (n - 1) * 2 - 1) * cfg["car_max_yaw"], brake)
+                            for k in range(n) for brake in (False, True)}
         self.puffs = {kind: [self._make_puff(r, col) for r in range(6, 42, 4)]
                       for kind, col in (("smoke", (225, 225, 225)), ("dust", (150, 120, 80)))}
         self.particles: List[List[Any]] = []  # [x, y, vx, vy, age, life, kind]
+        self.car_yaw = 0.0  # angle the car is shown at right now
         self.set_track(track)
         self.rng = random.Random(0)
 
@@ -126,45 +143,6 @@ class Renderer:
         pygame.draw.polygon(surf, lerp_color(self.theme.mountains[layer], self.theme.fog, 0.35), pts)
         return surf
 
-    def _make_car(self, bucket: int, braking: bool) -> pygame.Surface:
-        """Rear view of the car; buckets show it turned so you see one side."""
-        n = self.cfg["car_yaw_buckets"]
-        yaw = (bucket / (n - 1) * 2 - 1) * self.cfg["car_max_yaw"]  # -max..max radians
-        w = self.car_px_w
-        h = int(w * 0.62)
-        side = int(abs(math.sin(yaw)) * w * 0.9)
-        surf = pygame.Surface((w + side + 4, h + 10), pygame.SRCALPHA)
-        rear_w = int(w * math.cos(yaw))
-        # pointing right -> we see the left flank, so the rear face shifts right
-        x0 = side if yaw > 0 else 0
-        pygame.draw.ellipse(surf, (0, 0, 0, 90), (x0 - 6, h - 10, rear_w + side + 12, 18))
-        if side > 2:  # the visible flank: a parallelogram going into the distance
-            fx = x0 - side if yaw > 0 else x0 + rear_w + side
-            near_x = x0 if yaw > 0 else x0 + rear_w
-            pygame.draw.polygon(surf, CAR_DARK, [(near_x, h * 0.32), (near_x, h * 0.86),
-                                                 (fx, h * 0.72), (fx, h * 0.38)])
-            pygame.draw.polygon(surf, GLASS, [(near_x, h * 0.12), (near_x, h * 0.32),
-                                              (fx, h * 0.38), (fx, h * 0.24)])
-        tw = int(rear_w * 0.17)
-        for tx in (x0 + 2, x0 + rear_w - tw - 2):
-            pygame.draw.rect(surf, TYRE, (tx, int(h * 0.7), tw, int(h * 0.27)), border_radius=4)
-        pygame.draw.rect(surf, CAR_BODY, (x0, int(h * 0.3), rear_w, int(h * 0.52)), border_radius=8)
-        pygame.draw.polygon(surf, CAR_BODY, [(x0 + rear_w * 0.12, h * 0.32), (x0 + rear_w * 0.22, h * 0.06),
-                                             (x0 + rear_w * 0.78, h * 0.06), (x0 + rear_w * 0.88, h * 0.32)])
-        pygame.draw.polygon(surf, GLASS, [(x0 + rear_w * 0.18, h * 0.3), (x0 + rear_w * 0.26, h * 0.1),
-                                          (x0 + rear_w * 0.74, h * 0.1), (x0 + rear_w * 0.82, h * 0.3)])
-        pygame.draw.rect(surf, CAR_DARK, (x0, int(h * 0.68), rear_w, int(h * 0.14)), border_radius=6)
-        light = TAIL_ON if braking else TAIL
-        lw, lh = int(rear_w * 0.2), int(h * 0.1)
-        for lx in (x0 + int(rear_w * 0.04), x0 + rear_w - lw - int(rear_w * 0.04)):
-            if braking:  # soft glow around the lit lamp
-                pygame.draw.ellipse(surf, (255, 60, 40, 70), (lx - lw // 6, int(h * 0.38) - lh // 3,
-                                                               lw + lw // 3, lh + 2 * (lh // 3)))
-            pygame.draw.rect(surf, light, (lx, int(h * 0.38), lw, lh), border_radius=3)
-        pygame.draw.rect(surf, (235, 225, 120), (x0 + rear_w // 2 - int(rear_w * 0.11), int(h * 0.55),
-                                                 int(rear_w * 0.22), int(h * 0.1)))
-        return surf
-
     @staticmethod
     def _make_puff(radius: int, color: Color) -> pygame.Surface:
         surf = pygame.Surface((radius * 2, radius * 2), pygame.SRCALPHA)
@@ -190,17 +168,22 @@ class Renderer:
                 int(10 + (p[1] - self._map_origin[1]) * self._map_scale))
 
     # ---------------- per frame ----------------
-    def draw(self, screen: pygame.Surface, car: CarState, cam_psi: float,
-             braking: bool, dt: float) -> None:
-        """Draw sky, road, scenery, car and smoke for the current state."""
+    def draw(self, screen: pygame.Surface, car: CarState, cam_psi: float, cam_side: float,
+             steer: float, braking: bool, dt: float) -> None:
+        """Draw sky, road, scenery, car and smoke for the current state.
+
+        The camera follows the ROAD, not the car: it looks at the point
+        `cam_side` meters right of the centerline next to the car, turned
+        `cam_psi` against the road. The car is drawn where it really is, so
+        it moves across the screen and turns while the road stays calm.
+        """
         cfg, track = self.cfg, self.track
         back = cfg["camera_back"]
-        # chase camera: `back` meters behind the car along the camera's heading
-        cam_s = (car.s - back * math.cos(cam_psi)) % track.length
-        cam_d = car.d - back * math.sin(cam_psi)
+        cam_s = (car.s - back) % track.length
+        cam_d = cam_side - back * math.tan(cam_psi)  # swing around the point it looks at
         cam_y = track.elevation(cam_s) + cfg["camera_height"]
 
-        heading = track.heading_at(cam_s) + cam_psi
+        heading = track.direction(cam_s) + cam_psi
         for layer, strip in enumerate((self.backdrop, self.hills)):
             sw = strip.get_width()
             # the sun is in the middle of the backdrop strip; start with it straight ahead
@@ -217,8 +200,9 @@ class Renderer:
         for item in reversed(projected):
             self._draw_segment(screen, *item)
 
+        car_x = self.w / 2 + (car.d - cam_side) * self.focal / back
         car_y = self.horizon - (track.elevation(car.s) - cam_y) * self.focal / back
-        self._draw_car(screen, car, cam_psi, braking, car_y, dt)
+        self._draw_car(screen, car, cam_psi, steer, braking, car_x, car_y, dt)
 
     def _project(self, cam_s: float, cam_d: float, cam_y: float, cam_psi: float) -> List[Any]:
         """Project segment edges near -> far; returns drawable items."""
@@ -228,7 +212,12 @@ class Renderer:
         into = cam_s - base * seg_len
         near = cfg["near_clip"]
         cx, f, hz = self.w / 2, self.focal, self.horizon
-        x, dx = -cam_d, -math.tan(cam_psi)  # road center and its drift, camera space
+        # road center and its drift in camera space. The camera stands `into`
+        # meters inside the first segment, so that segment starts behind it
+        # and only the rest of its bend is still ahead. Without this the whole
+        # road jumped sideways every time the camera entered a new segment.
+        dx = -math.tan(cam_psi)
+        x = -cam_d - dx * into
         max_y = float(self.h)  # nearest-so-far top of the ground: lower segments are hidden
         out = []
         for n in range(cfg["draw_distance"]):
@@ -237,7 +226,8 @@ class Renderer:
             z1, z2 = n * seg_len - into, (n + 1) * seg_len - into
             x1, x2 = x, x + dx * seg_len
             y1, y2 = seg.y - cam_y, nxt.y - cam_y
-            x, dx = x2, dx + seg.curve * seg_len  # bend the road for the next segment
+            # bend the road for the next segment
+            x, dx = x2, dx + seg.curve * (seg_len - into if n == 0 else seg_len)
             if z2 <= near:
                 continue
             if z1 < near:  # cut the segment at the near plane
@@ -397,21 +387,21 @@ class Renderer:
                 w = max(1.0, 0.25 * scale)
                 pygame.draw.polygon(surf, leaf, [(tx, ty - w), (mx, my - w), (ex, ey), (mx, my + w), (tx, ty + w)])
 
-    def _draw_car(self, screen: pygame.Surface, car: CarState, cam_psi: float,
-                  braking: bool, ground_y: float, dt: float) -> None:
+    def _draw_car(self, screen: pygame.Surface, car: CarState, cam_psi: float, steer: float,
+                  braking: bool, center_x: float, ground_y: float, dt: float) -> None:
         cfg = self.cfg
         n = cfg["car_yaw_buckets"]
-        # what the camera sees: the car's heading against the lagging camera
-        # plus some of the slide angle, so drifts look like drifts
-        yaw = car.psi - cam_psi + math.atan2(car.vy, max(car.vx, 1.0)) * 0.5
+        slip = math.atan2(car.vy, max(car.vx, 1.0))
+        target = car_view_yaw(steer, car.psi - cam_psi, slip, cfg)
+        # ease toward it, so the picture turns smoothly instead of in steps
+        self.car_yaw += (target - self.car_yaw) * min(dt / cfg["car_yaw_lag"], 1.0)
+        yaw = self.car_yaw
         k = round((max(-1.0, min(1.0, yaw / cfg["car_max_yaw"])) + 1) / 2 * (n - 1))
-        sprite = self.car_sprites[(k, braking)]
+        sprite, (anchor_x, anchor_y) = self.car_sprites[(k, braking)]
         shake = self.rng.uniform(-2, 2) if car.on_grass and car.vx > 2 else 0.0
         dive = max(-8.0, min(8.0, -car.ax * 0.8))  # nose dips under braking, squats when accelerating
-        x = self.w / 2 - sprite.get_width() / 2
-        y = ground_y - sprite.get_height() + 6 + shake + dive * 0.3
-        self._update_particles(car, x, y + sprite.get_height(), sprite.get_width(), dt)
-        screen.blit(sprite, (x, y))
+        self._update_particles(car, center_x - self.car_px_w / 2, ground_y, self.car_px_w, dt)
+        screen.blit(sprite, (center_x - anchor_x, ground_y - anchor_y + shake + dive * 0.3))
         self._draw_particles(screen)
 
     def _update_particles(self, car: CarState, x: float, bottom: float, width: float, dt: float) -> None:

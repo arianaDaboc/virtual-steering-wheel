@@ -20,7 +20,7 @@ import pygame  # noqa: E402
 
 from controller import Controller  # noqa: E402
 from display import QUIT_KEY  # noqa: E402
-from game.assist import apply_corner_assist, corner_speed_limit  # noqa: E402
+from game.assist import apply_corner_assist, corner_speed_limit, straighten  # noqa: E402
 from game.hud import RED, YELLOW, Hud  # noqa: E402
 from game.menu import Menu  # noqa: E402
 from game.pacing import FrameGovernor  # noqa: E402
@@ -92,7 +92,7 @@ class RacingGame(Controller):
     def reset(self) -> None:
         """Back to the grid: car on the start line, lap times cleared."""
         self.car = CarState()
-        self.cam_psi = 0.0
+        self.cam_psi = self.cam_side = 0.0
         self.timer = LapTimer(len(self.track.segments))
         self.stuck_time = 0.0
         self.message: Optional[Tuple[str, float]] = None  # (text, expires at)
@@ -100,6 +100,7 @@ class RacingGame(Controller):
     def start_race(self, name: str) -> None:
         self.track_name, self.track = name, self.tracks[name]
         self.renderer.set_track(self.track)
+        self.renderer.car_yaw = 0.0
         self.reset()
         self.state = "race"
 
@@ -108,7 +109,7 @@ class RacingGame(Controller):
         self.state = "menu"
         self.menu.reset()
         self.car = CarState()  # the menu background drives along from the start line
-        self.cam_psi = 0.0
+        self.cam_psi = self.cam_side = 0.0
 
     def _keep_best(self) -> None:
         best = self.timer.best
@@ -153,7 +154,8 @@ class RacingGame(Controller):
             self.update(dt, now)
         else:
             self._update_menu(dt, large)
-        self.renderer.draw(self.screen, self.car, self.cam_psi, self.applied[2] > 0.1, dt)
+        self.renderer.draw(self.screen, self.car, self.cam_psi, self.cam_side,
+                           self.applied[0] if self.state == "race" else 0.0, self.applied[2] > 0.1, dt)
         if large:
             self._draw_camera_large(frame)
         elif self.state == "race":
@@ -191,17 +193,30 @@ class RacingGame(Controller):
         """Physics, chase camera, lap timing and spin recovery for one frame."""
         car, cfg = self.car, self.cfg
         _, throttle, brake = self.inputs
-        steer = self.steer
+        # this car needs more steering than a gamepad stick gives for the same
+        # hand angle: without the boost a normal corner took about 28 degrees
+        # of hand rotation, which felt like the car would not turn
+        steer = max(-1.0, min(1.0, self.steer * cfg["steer_boost"]))
+        hands = steer  # the wheel on screen shows the hands, not the assist
+        if cfg["straighten"]["enabled"]:
+            psi_rate = car.r - self.track.curvature(car.s) * car.vx
+            steer = straighten(steer, car.psi, psi_rate, cfg["straighten"])
         assist = cfg["corner_assist"]
         if assist["enabled"]:
             limit = corner_speed_limit(self.track, car.s, assist)
             throttle, brake = apply_corner_assist(throttle, brake, car.vx, limit, assist)
-        self.applied = (steer, throttle, brake)  # what the car really gets, for the HUD
+        self.applied = (hands, throttle, brake)  # for the HUD; pedals include the corner assist
         step(car, self.params, self.track, steer, throttle, brake, dt)
-        # the camera swings after the car instead of being glued to it, which
-        # is what makes slides visible from behind
-        lag = cfg["view"]["camera_yaw_lag"]
-        self.cam_psi += (car.psi - self.cam_psi) * min(dt / lag, 1.0)
+        # the camera follows the road and copies only part of the car's turn
+        # and sideways position, late. So when the hands steer, the car turns
+        # and moves across the screen instead of the whole road swinging.
+        view = cfg["view"]
+        self.cam_psi += (view["camera_yaw_follow"] * car.psi - self.cam_psi) * min(
+            dt / view["camera_yaw_lag"], 1.0)
+        self.cam_side += (view["camera_side_follow"] * car.d - self.cam_side) * min(
+            dt / view["camera_side_lag"], 1.0)
+        reach = view["camera_side_max"]  # far off the road the car must still be on screen
+        self.cam_side = max(car.d - reach, min(car.d + reach, self.cam_side))
         on_road = not car.on_grass
         self.timer.update(self.track.index(car.s), now, on_road, car.vx > 0.5)
         if car.hit_barrier:
@@ -211,7 +226,7 @@ class RacingGame(Controller):
             car, cfg["stuck_angle_deg"]) else 0.0
         if self.stuck_time > cfg["stuck_seconds"]:
             recover(car, self.track)
-            self.cam_psi = 0.0
+            self.cam_psi = 0.0  # cam_side slides over on its own
             self.stuck_time = 0.0
             self.message = ("RECOVERED", now + 1.5)
 

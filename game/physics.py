@@ -47,6 +47,7 @@ class CarParams:
     steer_rate_deg: float     # how fast the wheels can turn, deg/s
     traction_control: float   # share of rear grip the engine may use (1 = off)
     steer_assist: float       # 0 = off; else the share of grip that full lock asks for
+    steer_min_radius: float   # m; tightest turn full lock gives at low speed (with the assist)
     esc_gain: float           # N m per rad/s of excess yaw rate (0 = ESC off)
     esc_max_moment: float     # N m, what braking single wheels can give
     esc_tolerance: float      # rad/s of excess yaw rate before ESC steps in
@@ -134,7 +135,11 @@ def _substep(car: CarState, p: CarParams, track: Track,
         # so the car turns as hard as asked and the tires never scrub past
         # their peak, at any speed.
         front_dir = math.atan2(car.vy + a * car.r, vx)
-        slip = front_slip_for(min(abs(steer) * p.steer_assist, 0.999), p)
+        # at low speed a share of the grip would be a very tight turn (0.9 g at
+        # 30 km/h is an 8 m circle), so the turn is also never tighter than
+        # `steer_min_radius` at full lock: share = v^2 / (R * mu * g)
+        share = min(p.steer_assist, vx * vx / (p.steer_min_radius * mu * G))
+        slip = front_slip_for(min(abs(steer) * share, 0.999), p)
         max_lock = math.radians(p.max_steer_deg)
         target = max(-max_lock, min(max_lock, front_dir + math.copysign(slip, steer)))
     else:

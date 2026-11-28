@@ -108,6 +108,10 @@ class Track:
         curves = [sum(raw[(i + k) % n] for k in range(-w, w + 1)) / (2 * w + 1) for i in range(n)]
         self.segments = [Segment(c, self._elevation(i * self.segment_length, cfg["hills"]))
                          for i, c in enumerate(curves)]
+        # how far the road has turned by the start of each segment (radians)
+        self.turned = [0.0]
+        for c in curves[:-1]:
+            self.turned.append(self.turned[-1] + c * self.segment_length)
         self._place_scenery(cfg["scenery"])
 
     def _elevation(self, s: float, hills: Sequence[Sequence[float]]) -> float:
@@ -152,6 +156,16 @@ class Track:
         i = self.index(s)
         nxt = self.segments[(i + 1) % len(self.segments)]
         return (nxt.y - self.segments[i].y) / self.segment_length
+
+    def direction(self, s: float) -> float:
+        """How far the road has turned since the start line, radians (+ = right).
+
+        Unlike `heading_at` it grows smoothly inside a segment, so things
+        that follow it (the camera, the horizon) do not jump at segment edges.
+        """
+        s %= self.length
+        i = int(s // self.segment_length)
+        return self.turned[i] + self.segments[i].curve * (s - i * self.segment_length)
 
     def heading_at(self, s: float) -> float:
         """Direction of the road at `s` in the 2D map, radians."""
