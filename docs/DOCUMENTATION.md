@@ -401,7 +401,7 @@ py -3.12 -m venv venv; venv\Scripts\python.exe -m pip install -r requirements.tx
 
 `run.bat` starts the program with the Python from the virtual environment, so it does not need to be activated. For real games, install the ViGEmBus driver from its GitHub releases page.
 
-A one-minute demo video of the test track (calibration, menu, steering, braking, themes and the three circuits) is in [`docs/demo.mp4`](demo.mp4). It was recorded from the game with a scripted driver and drawn hands in the camera view.
+A one-minute demo video of the test track (calibration, menu, steering, braking, themes and the three circuits) is in [`docs/demo.mp4`](demo.mp4) ([watch it in the browser](https://cdn.jsdelivr.net/gh/arianaDaboc/virtual-steering-wheel@main/docs/demo.mp4)). It was recorded from the game with a scripted driver and drawn hands in the camera view.
 
 **Running**
 

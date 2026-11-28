@@ -2,9 +2,9 @@
 
 Drive racing games with your bare hands: a webcam tracks both hands and turns them into an analog steering wheel, with no extra hardware.
 
-![Driving the built-in 3D test track](docs/demo.gif)
+[![Driving the built-in 3D test track](docs/demo.gif)](https://cdn.jsdelivr.net/gh/arianaDaboc/virtual-steering-wheel@main/docs/demo.mp4)
 
-**[Watch the full 1-minute demo (MP4)](docs/demo.mp4)**: calibration, the track menu, steering, braking with a fist, themes and all three circuits.
+**[▶ Watch the full 1-minute demo](https://cdn.jsdelivr.net/gh/arianaDaboc/virtual-steering-wheel@main/docs/demo.mp4)** (plays in the browser, the file is also in [docs/demo.mp4](docs/demo.mp4)): calibration, the track menu, steering, braking with a fist, themes and all three circuits.
 The demo was recorded from the built-in test track with a scripted driver; the hands in the camera view are drawn, so no webcam footage is shown.
 
 The full project documentation (architecture, algorithms, physics, testing), with diagrams and charts, is in [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md).
