@@ -462,23 +462,9 @@ A one-minute demo video of the test track (calibration, menu, steering, braking,
 venv\Scripts\python.exe -m pytest
 ```
 
-## 15. Limitations, future work and conclusions
+## 15. Conclusions
 
 The system works as an analog wheel with only a webcam, but it is less precise and more tiring than a physical wheel.
-
-**Limitations**
-
-- Holding the arms up for a long time is tiring, and without force feedback precision is lower than with a real wheel or a gamepad.
-- Dim light or a busy background makes detection drop out more often; after 0.4 s without both hands the car goes to neutral. Many laptop webcams also lower their frame rate from 30 to 15 FPS in dim light to expose longer, which doubles the delay between a hand movement and the next measurement. The program shows a warning after 2 s below 20 FPS. A fixed `camera.exposure` in `config.yaml` can keep 30 FPS.
-- Throttle is automatic and braking is on/off; there is no natural analog gesture for the pedals yet.
-- The gamepad and keyboard outputs work only on Windows.
-- MediaPipe is pinned to version 0.10.14, which supports Python up to 3.12.
-
-**Future work**
-
-- A pinch gesture (thumb–index distance) for analog throttle.
-- A track editor.
-- GPU-accelerated tracking for lower latency.
 
 **Conclusions**
 
@@ -495,4 +481,5 @@ The project meets its objectives: two hands in front of a laptop webcam give a s
 7. L. Gorenfeld, "Lou's Pseudo 3d Page". [Article](http://www.extentofthejam.com/pseudo/)
 8. Nefarius, ViGEmBus virtual gamepad driver. [Repository](https://github.com/nefarius/ViGEmBus)
 9. Y. Bouteiller, vgamepad. [Repository](https://github.com/yannbouteiller/vgamepad)
-10. Project source code. [github.com/arianaDaboc/virtual-steering-wheel](https://github.com/arianaDaboc/virtual-steering-wheel)
+10. pydirectinput, [Repository](https://github.com/learncodebygaming/pydirectinput), keyboard input for DirectX games.
+11. Project source code. [github.com/arianaDaboc/virtual-steering-wheel](https://github.com/arianaDaboc/virtual-steering-wheel)
