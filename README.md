@@ -30,13 +30,6 @@ The full project documentation (architecture, algorithms, physics, testing), wit
 - **Safe by design.** If the hands are lost, or on exit, Ctrl+C or a crash, the controller is reset to neutral, so no input stays stuck.
 - **Tested.** 152 pytest tests cover the steering math, filter, gestures, calibration, controller outputs, camera thread, the three tracks, car physics, the menu and the game window. None of them need a camera.
 
-## Requirements
-
-- Windows 10 or 11
-- Python 3.10, 3.11 or 3.12. MediaPipe 0.10.14 has no wheels for newer versions.
-- A webcam
-- Optional: the [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases), for the virtual gamepad output
-
 ## Quick start (Windows)
 
 ```powershell
@@ -46,17 +39,6 @@ py -3.12 -m venv venv; venv\Scripts\python.exe -m pip install -r requirements.tx
 ```
 
 `run.bat` starts the program with the Python from `venv`, so you don't have to activate the virtual environment first.
-
-Other ways to run it:
-
-| Command | What it does |
-|---|---|
-| `.\run` | Picks the best output: virtual gamepad if ViGEmBus is installed, otherwise keyboard |
-| `.\run --output game` | Built-in 3D test track |
-| `.\run --output gamepad` | Virtual Xbox 360 controller, for real games |
-| `.\run --output keyboard` | W/A/S/D keys, for games without gamepad support |
-| `.\run --calibrate` | Runs the guided calibration again on start |
-| `.\run --benchmark` | Measures camera FPS, latency, hand detection rate and steering jitter for 30 s, prints a table and saves a CSV in `logs/` |
 
 ## How it works
 
@@ -105,22 +87,15 @@ All tunable values (sensitivity, filter, dead zone, car physics, assists, colors
 
 ## Challenges and how I solved them
 
-**Latency and a stuttering game window.** MediaPipe takes most of each frame's time on a laptop CPU. At first the game redrew only when tracking finished a frame, so it moved at camera speed and felt choppy. I moved capture and tracking to a background thread that keeps only the newest result. The game now redraws at 60 FPS on its own clock and uses each new steering value as soon as it arrives. The HUD shows the real latency, from camera read to controller update. The game still looked a little jerky in recordings: it ran at 57 FPS on a 60 Hz monitor, so every few frames one image stayed on screen twice. Now it waits for the monitor's refresh (vsync), and every frame is shown for the same time. On my laptop that was not enough: drawing took too long next to MediaPipe, so frames were missed, and the palms wobbled because their lean depended on their screen position. I made drawing about 40% cheaper (the sky, sun and far mountains are one image, small plants are drawn once and then copied, texts are kept), fixed the palms, and added a governor that drops far scenery when frames get slow and turns vsync off if it stalls. The road still looked jerky in corners at over 100 FPS, and that turned out to be a drawing bug: the view was rebuilt from the start of each 4 m road segment, so the road snapped sideways about 7 times a second. Drawing the first segment from the camera's exact position fixed it (36 px jumps became 0.8 px). I also changed the camera to follow the road and not the car, so steering turns the car on screen and the road stays calm.
+**Latency and choppy drawing.** MediaPipe takes most of each frame on a laptop CPU, so the game first moved at camera speed. Capture and tracking now run in a background thread that keeps only the newest result, and the game redraws at 60 FPS on its own clock with vsync. Drawing was then too slow next to MediaPipe, so I made scenery about 40% cheaper and added a governor that drops far scenery when frames slow down. The road still snapped sideways in corners, because it was rebuilt from the start of each segment; drawing from the camera's exact position fixed it.
 
-**Landmark jitter.** Raw landmarks shake by a few pixels even when the hands are still, so the wheel trembled. A plain moving average fixed the shaking but added lag. The One Euro filter adapts its cutoff to the speed of the signal: it smooths heavily when the hands are still and lightly when they move fast. Its first tuning (beta 0.02) was too timid and still lagged about 130 ms, which made drivers over-correct and swerve; with beta 1.0 the lag is one camera frame. A small dead zone, rescaled so there is no jump at its edge, keeps the car straight at rest.
+**Landmark jitter.** Raw landmarks shake by a few pixels even when the hands are still. A moving average removed the shaking but added lag. The One Euro filter smooths heavily when the hands are still and lightly when they move fast, and with a tuned beta the lag is one camera frame. A small dead zone keeps the car straight at rest.
 
-**Occlusion and losing a hand.** MediaPipe's left/right label can flip when the hands get close, so I sort the hands by screen position instead. On hard right turns my right hand kept dipping out of the bottom of the image, and the car snapped straight in the middle of the corner. Now a dropout shorter than 0.4 s keeps the last inputs, and the tracking confidence is lower so MediaPipe keeps following a hand that is partly out of view. If the hands stay lost for longer, every output goes to neutral, so a car never keeps turning or accelerating on its own. When a palm sits in the bottom fifth of the image, the program asks you to move back or tilt the camera up. The same happens on exit, Ctrl+C or an exception, through a `finally` block.
+**Occlusion and losing a hand.** MediaPipe's left/right label flips when the hands get close, so the hands are sorted by screen position instead. A dropout shorter than 0.4 s keeps the last inputs; a longer one sends every output to neutral. A `finally` block does the same on exit, Ctrl+C or an exception, so the car never keeps turning on its own.
 
-**Calibration that survives bad frames.** A one-frame calibration was unreliable. The guided calibration needs each pose held for 3 seconds and uses the median instead of the mean, so a single bad detection can't shift it. Single outlier frames count as glitches and are dropped. Several in a row mean the user is really moving, so the step restarts. A spread check rejects slow drift. Later, a calibration came out as 47° to the left but only 23° to the right, because my right hand left the image while turning. Right turns felt twitchy and left turns felt late. Now the two sides may differ by at most 20% (`max_span_ratio`). The measured values are still saved, and the program says on the console when it evened them out.
+**Calibration that survives bad frames.** Each pose is held for 3 seconds and the median is used, so one bad detection can't shift the result. A calibration once came out as 47° left but only 23° right, because the right hand left the image while turning. Now the two sides may differ by at most 20%, and the program says so on the console when it evens them out.
 
-**Making real car physics drivable with hands.** A realistic car model spun out whenever the hands moved quickly, and when it was made stable it pushed wide in corners. I measured instead of guessing: at 118 km/h a speed-based steering limit left only 5° of wheel angle, and the automatic throttle reached corners faster than the tires could turn. I fixed it in three ways:
-
-- **Steering assist.** The hands now request a share of the front tires' grip. The assist inverts the Pacejka tire formula to find the exact slip angle for that grip, relative to where the front axle is actually moving. As a result, cornering force grows in proportion to the hands at every speed, and the tires never go past their peak.
-- **Stability control.** It brakes against excess yaw when the rear slides.
-- **Corner speed assist.** It looks down the road and brakes early enough for each corner (`v² = a_lat/κ + 2·a_brake·d`).
-- **Straightening assist.** After a small hand movement the car kept pointing a few degrees off the road and drifted sideways. With the hands near the center, the assist now lines the car up with the road again, like a real wheel centering itself, and it fades out as soon as the hands really steer.
-
-I validated each change with simulated drivers, including shaky hands and 120 ms of input lag, and kept the results as tests.
+**Making realistic physics drivable.** A realistic car model spun out on quick hand movements and pushed wide in corners. I measured instead of guessing and added three things: a steering assist that scales tire grip with the hands at every speed, stability control against excess yaw, and corner speed assist that brakes early enough for each corner. A straightening assist also re-centres the car after small hand movements, like a real wheel. Each change was checked with simulated drivers, including shaky hands and 120 ms of lag, and kept as tests.
 
 ## Results
 
@@ -148,17 +123,6 @@ These numbers come from the test suite and from a headless run of the game:
 | Steering jitter at rest, final output (after the dead zone) | 0.0000 |
 
 Measured with `.\run --benchmark` on a laptop's built-in webcam (640x480), hands held still like a wheel for 30 s. Jitter is the standard deviation of the steering value (1.0 = full lock), as the median over one-second windows; 0.0019 is about 0.08 degrees of hand rotation. The dead zone turns the remaining shake into exactly zero, so the car does not twitch at rest. The numbers depend on the webcam, the light and the CPU; run the benchmark to measure your own setup (it saves every frame to a CSV in `logs/`).
-
-## Known limitations and future work
-
-- **Holding your arms up gets tiring.** There is also no force feedback, so precision is lower than with a real wheel or a gamepad.
-- **Lighting matters.** In dim light or with a busy background, detection drops out more often, and after 0.4 s without both hands the car goes to neutral. Many laptop webcams also drop from 30 to 15 FPS in dim light, which doubles the delay. The program warns when that happens. Setting `camera.exposure` (for example -5) in `config.yaml` can keep 30 FPS.
-- **The throttle is not analog.** It is automatic, and braking is on/off. A natural analog gesture for the pedals is an open problem.
-- **Windows only** for the gamepad and keyboard outputs. Tracking and the test track would run elsewhere.
-- **Future work:**
-  - a pinch gesture for analog throttle;
-  - a track editor;
-  - a GPU MediaPipe path for lower latency.
 
 ## Project structure
 
@@ -188,19 +152,3 @@ Measured with `.\run --benchmark` on a laptop's built-in webcam (640x480), hands
 ├── docs/              # project documentation, figures and screenshots
 └── tests/             # pytest suite, no camera needed
 ```
-
-Run the tests with:
-
-```powershell
-venv\Scripts\python.exe -m pytest
-```
-
-## Credits
-
-- [MediaPipe Hands](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker) (Google): hand landmark detection
-- [ViGEmBus](https://github.com/nefarius/ViGEmBus) (Nefarius): virtual gamepad driver
-- [vgamepad](https://github.com/yannbouteiller/vgamepad): Python bindings for ViGEmBus
-- [pydirectinput](https://github.com/learncodebygaming/pydirectinput): keyboard input that works in DirectX games
-- Géry Casiez, Nicolas Roussel and Daniel Vogel, [*1€ Filter: A Simple Speed-based Low-pass Filter for Noisy Input in Interactive Systems*](https://gery.casiez.net/1euro/), CHI 2012
-- Hans B. Pacejka, *Tyre and Vehicle Dynamics*: the "magic formula" tire model
-- The pseudo-3D road technique of classic arcade racers, as explained in Lou Gorenfeld's [*Lou's Pseudo 3d Page*](http://www.extentofthejam.com/pseudo/)
