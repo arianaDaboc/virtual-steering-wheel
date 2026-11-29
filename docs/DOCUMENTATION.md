@@ -24,36 +24,7 @@ Objectives:
 
 Out of scope: force feedback, multiplayer, and a trained gesture model; the gestures are rule-based on MediaPipe landmarks.
 
-## 2. Requirements
-
-The system targets Windows 10/11 laptops with Python 3.10 to 3.12 and a built-in webcam; no GPU is required.
-
-**Functional requirements**
-
-| ID | Requirement |
-| --- | --- |
-| F1 | Detect two hands per frame and locate each palm center |
-| F2 | Compute a steering value in \[-1, 1\] from the angle between the palms |
-| F3 | Calibrate the neutral angle and the full left/right range, save it, reuse it on start |
-| F4 | Recognize a closed fist on either hand as the brake |
-| F5 | Apply automatic throttle while not braking |
-| F6 | Send inputs to a virtual Xbox 360 controller; fall back to keyboard keys |
-| F7 | Provide a built-in 3D test track with lap timing and off-track detection |
-| F8 | Show an on-screen HUD with steering, pedals, FPS and latency |
-| F9 | Keyboard shortcuts: calibrate, re-center, toggle output, quit |
-
-**Non-functional requirements**
-
-| ID | Requirement |
-| --- | --- |
-| N1 | Real time: the loop never drops below 25 FPS on a CPU-only laptop |
-| N2 | Safety: tracking loss, exceptions and exit send neutral inputs |
-| N3 | Configurability: every tunable constant lives in `config.yaml` |
-| N4 | Testability: pure logic is tested without a camera |
-| N5 | Light dependencies: only widely used, pip-installable libraries |
-| N6 | Portability of paths: no hard-coded paths or secrets |
-
-## 3. Technologies used
+## 2. Technologies used
 
 The project is written in Python and uses six main libraries, each chosen because it solves one part of the problem without a GPU or a trained model of our own.
 
@@ -70,7 +41,7 @@ The project is written in Python and uses six main libraries, each chosen becaus
 | pytest | Automated tests | Concise tests, fixtures, parametrization |
 | Git, GitHub | Version control and publishing | Small, meaningful commits; public portfolio |
 
-## 4. System architecture
+## 3. System architecture
 
 The system is split into small modules connected by two interfaces, and hand tracking runs on its own thread so slow detection never blocks drawing.
 
@@ -101,7 +72,7 @@ The camera thread reads frames and runs MediaPipe; the main loop turns the newes
 | `game/` | 3D test track: `track`, `physics`, `assist`, `render`, `themes`, `menu`, `hud`, `car_art`, `pacing`, `app` |
 | `config.yaml` | Every tunable value |
 
-## 5. Hand tracking and steering angle
+## 4. Hand tracking and steering angle
 
 The steering angle is the angle of the line from the left palm to the right palm, measured against the horizontal of the image.
 
@@ -117,7 +88,7 @@ The steering angle is the angle of the line from the left palm to the right palm
 
 Image y grows downwards, so a positive angle means the right hand is lower, which is a right turn. Because the hands are sorted by x, the difference x\_R − x\_L is always positive and the angle stays within (−90°, 90°), with no wrap-around.
 
-**From angle to steering value.** The calibration (section 7) gives a neutral angle and the measured range to each side. The normalized value is the offset from neutral divided by the range on that side, multiplied by a gain and clamped to \[-1, 1\]:
+**From angle to steering value.** The calibration (section 6) gives a neutral angle and the measured range to each side. The normalized value is the offset from neutral divided by the range on that side, multiplied by a gain and clamped to \[-1, 1\]:
 
 ```math
 s = \operatorname{clamp}\left( g \cdot \frac{\theta - \theta_0}{\Delta_{side}},\; -1,\; 1 \right)
@@ -125,7 +96,7 @@ s = \operatorname{clamp}\left( g \cdot \frac{\theta - \theta_0}{\Delta_{side}},\
 
 The gain g starts at 1.3, so full lock is reached at about 77% of the calibrated turn, because people rarely rotate their hands to the maximum while driving. It can be changed while driving with the \[ and \] keys, in steps of 0.1, and the chosen value is saved with the calibration.
 
-## 6. Signal processing
+## 5. Signal processing
 
 Raw landmarks shake by a few pixels even when the hands are still, so the steering value passes through three stages before it reaches the game: a One Euro filter, a dead zone and a response curve (`steering.py`).
 
@@ -155,7 +126,7 @@ s' = \operatorname{sign}(s)\,\frac{|s| - d}{1 - d}
 
 **Response curve.** An optional curve s'' = sign(s')·|s'|^k can make small movements gentler while keeping full lock at 1.0. The project uses k = 1.5, so a quarter of the range gives 12% steering. With k = 1.0 small hand movements moved the car too much; a first attempt at a gentler curve had felt slow, but that was caused by the input lag fixed later.
 
-## 7. Calibration
+## 6. Calibration
 
 Calibration measures three raw angles for the current user (straight, full left, full right) and turns them into a neutral angle plus a separate range for each side. The logic lives in `calibration.py` as a small state machine that is fed one frame at a time and never touches the camera, so it is fully testable.
 
@@ -186,7 +157,7 @@ Every pose goes through the same loop; the result is saved only after all three 
 
 Key `k` repeats the full session, key `c` only re-centers (the current angle becomes neutral, the measured ranges are kept), and `--calibrate` forces the session on start. A missing or corrupted file is ignored safely.
 
-## 8. Gesture recognition
+## 7. Gesture recognition
 
 A closed fist on either hand is the brake; it is detected with a geometric rule on the landmarks, without a trained classifier (`gestures.py`).
 
@@ -196,7 +167,7 @@ A hand is a fist when at most one finger is extended (configurable as `max_exten
 
 While either hand is a fist, the output is brake = 1 and throttle = 0; otherwise throttle is the automatic value (0.6) and brake is 0.
 
-## 9. Controller outputs
+## 8. Controller outputs
 
 Every output implements the same `Controller` interface, `send(steer, throttle, brake)`, plus `neutral()` and `close()`, so the main loop never knows which output is active (`controller.py`).
 
@@ -219,7 +190,7 @@ The keyboard output sends only key changes: a key is pressed when it becomes wan
 - Turning the output off with `g` sends neutral once.
 - On exit, Ctrl+C or an exception, a `finally` block calls `close()`, which resets the gamepad (all axes and buttons) or releases every held key.
 
-## 10. Built-in 3D test track
+## 9. Built-in 3D test track
 
 The test track is a pseudo-3D racing game in PyGame (`game/` package) that lets the system be tried without any external game. It is both a `Controller` (it receives steer, throttle and brake like the gamepad) and the `Display` (the camera preview is drawn inside the game window). It has two states: a start menu and the race.
 
@@ -283,7 +254,7 @@ Curves come from shifting the road center a little more on each segment, accordi
 - *Vsync fallback.* If frames last longer than 25 ms while the work in them is short, the wait for the monitor is the slow part, and the game switches to its own 60 FPS timer while running.
 - *Timer precision.* Windows wakes a waiting thread only every 15 ms by default, which made the own-timer mode run at 57 FPS; the program now asks for 1 ms timer steps while it runs.
 
-## 11. Vehicle physics and driver assists
+## 10. Vehicle physics and driver assists
 
 The car is a dynamic bicycle model, the standard first realistic model in vehicle-dynamics courses, tuned to the numbers of a mid-size rear-wheel-drive road car (`game/physics.py`). Three driver assists make it controllable with imprecise hand input.
 
@@ -343,7 +314,7 @@ Because the three speeds draw the same line, the player learns one hand movement
 
 Where the dashed limit drops, a corner is coming and the assist brakes early; the car's speed stays close to the limit and the lap is completed without leaving the road.
 
-## 12. Configuration
+## 11. Configuration
 
 All tunable values are in `config.yaml`, each with a comment; the code contains no magic numbers. The table lists the sections and the values a user is most likely to change.
 
@@ -361,7 +332,7 @@ All tunable values are in `config.yaml`, each with a comment; the code contains 
 
 Typical adjustments: raise `gain` if the steering feels too weak, lower it if it feels too sensitive; raise `corner_assist.lateral_g` for faster cornering; set `steer_assist: 0` and `esc_gain: 0` to drive the raw physics.
 
-## 13. Testing and validation
+## 12. Testing and validation
 
 The project has 152 automated pytest tests, all passing in about three seconds, and none of them needs a camera. Hand tracking and the camera are replaced by fakes, so the tests check the logic itself.
 
@@ -402,7 +373,7 @@ The camera delivers its full 30 FPS and the whole pipeline (capture, MediaPipe, 
 
 **Manual testing.** The camera pipeline, calibration and outputs were tested by hand with a laptop webcam. Camera frame rate and end-to-end latency depend on the hardware and are shown live in the HUD (`FPS` and `lat`).
 
-## 14. Installation and user guide
+## 13. Installation and user guide
 
 The project installs with three commands on Windows and needs Python 3.10, 3.11 or 3.12; the ViGEmBus driver is optional and only needed for the virtual gamepad.
 
@@ -462,7 +433,7 @@ A one-minute demo video of the test track (calibration, menu, steering, braking,
 venv\Scripts\python.exe -m pytest
 ```
 
-## 15. Conclusions
+## 14. Conclusions
 
 The system works as an analog wheel with only a webcam, but it is less precise and more tiring than a physical wheel.
 
