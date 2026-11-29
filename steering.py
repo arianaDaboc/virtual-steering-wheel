@@ -124,6 +124,8 @@ class SteeringProcessor:
         self.right_span_deg: Optional[float] = None
         self._spans = (max_angle_deg, max_angle_deg)
         self.last_raw_angle: Optional[float] = None
+        self.last_unfiltered = 0.0   # steering value before the One Euro filter
+        self.last_filtered = 0.0     # ...and after it (before the dead zone)
 
     def update(self, left_pt: Sequence[float], right_pt: Sequence[float], t: float) -> float:
         """Process one frame and return the steering value."""
@@ -133,7 +135,9 @@ class SteeringProcessor:
         # gain > 1: full lock comes before the hands reach the calibrated
         # maximum, which people rarely turn to while actually driving
         value = clamp(self.gain * offset / span)
+        self.last_unfiltered = value          # kept for the benchmark's jitter numbers
         value = self.filter(value, t)
+        self.last_filtered = value
         return response_curve(apply_deadzone(value, self.deadzone), self.response_exponent)
 
     def apply_calibration(self, cal: Calibration) -> None:

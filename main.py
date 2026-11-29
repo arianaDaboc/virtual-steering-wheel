@@ -12,6 +12,8 @@ Options:
        --calibrate                 force the guided calibration on start
        --output {auto,gamepad,keyboard,none,game}   override controller.output
                                    (game = built-in PyGame track, no external game needed)
+       --benchmark [SECONDS]       measure FPS, latency, detection rate and jitter
+                                   (default 30 s), print a summary and save a CSV in logs/
 """
 import argparse
 import ctypes
@@ -32,7 +34,7 @@ from controller import Controller, create_controller
 from display import QUIT_KEY, CvWindow, Display
 from gestures import is_fist
 from hand_tracker import HandTracker, TwoHands
-from metrics import FrameTimer
+from metrics import BenchmarkRecorder, FrameTimer, format_summary
 from overlay import draw_calibration, draw_hands, draw_hud, draw_message
 from steering import SteeringProcessor, steering_angle_deg
 
@@ -53,6 +55,9 @@ def parse_args() -> argparse.Namespace:
                    help="run the guided calibration even if a saved one exists")
     p.add_argument("--output", choices=["auto", "gamepad", "keyboard", "none", "game"],
                    help="controller output (overrides config.yaml)")
+    p.add_argument("--benchmark", nargs="?", type=float, const=-1.0, metavar="SECONDS",
+                   help="measure FPS, latency, detection rate and steering jitter "
+                        "(default length from config.yaml), then print a summary")
     return p.parse_args()
 
 
@@ -91,7 +96,14 @@ def fine_timer() -> Iterator[None]:
 def main() -> None:
     args = parse_args()
     cfg = load_config()
-    if args.output:
+    bench: Optional[BenchmarkRecorder] = None
+    if args.benchmark is not None:
+        b = cfg["benchmark"]
+        if args.benchmark > 0:
+            b["seconds"] = args.benchmark
+        bench = BenchmarkRecorder(b["jitter_window_s"], b["min_hands_share"], b["still_range"])
+        cfg["controller"]["output"] = "none"   # measure the tracking, send nothing
+    if args.output and bench is None:
         cfg["controller"]["output"] = args.output
     cap = open_camera(cfg["camera"])
     if not cap.isOpened():
@@ -110,7 +122,7 @@ def main() -> None:
         display = CvWindow(cfg["overlay"]["window_name"])
     try:
         with fine_timer():
-            run_loop(cap, controller, display, cfg, args.calibrate)
+            run_loop(cap, controller, display, cfg, args.calibrate, bench)
     except KeyboardInterrupt:
         pass  # Ctrl+C: exit cleanly, the finally block does the rest
     finally:
@@ -118,6 +130,21 @@ def main() -> None:
         controller.close()
         display.close()
         cap.release()
+    if bench is not None:
+        report_benchmark(bench, PROJECT_DIR / cfg["benchmark"]["log_dir"])
+
+
+def report_benchmark(bench: BenchmarkRecorder, log_dir: Path) -> None:
+    """Print the summary table and save it with the raw samples in `log_dir`."""
+    if len(bench.samples) < 2:
+        print("[!] The benchmark recorded no frames (was the window closed early?).")
+        return
+    table = format_summary(bench.summary())
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    bench.write_csv(log_dir / f"benchmark-{stamp}.csv")
+    (log_dir / f"benchmark-{stamp}.md").write_text(table + "\n", encoding="utf-8")
+    print("\n" + table + "\n")
+    print(f"[i] Saved logs/benchmark-{stamp}.csv (one row per frame) and logs/benchmark-{stamp}.md")
 
 
 def new_session(cfg: Dict[str, Any]) -> CalibrationSession:
@@ -150,12 +177,16 @@ def print_spans(steering: SteeringProcessor) -> None:
 
 
 def run_loop(cap: cv2.VideoCapture, controller: Controller, display: Display,
-             cfg: Dict[str, Any], force_calibration: bool = False) -> None:
+             cfg: Dict[str, Any], force_calibration: bool = False,
+             bench: Optional[BenchmarkRecorder] = None) -> None:
     """Take tracked frames from the camera thread -> steer -> send -> draw, until quit.
 
     The display is refreshed at its own rate (`display.refresh_interval`):
     the game redraws smoothly at 60 FPS even when hand tracking is slower,
     and new steering values are used as soon as they arrive.
+
+    With `bench`, every frame after a short warm-up is recorded for
+    `benchmark.seconds`, then the loop ends by itself.
     """
     cam_cfg, ui_cfg, cal_cfg = cfg["camera"], cfg["overlay"], cfg["calibration"]
     sens_cfg = cfg["sensitivity"]
@@ -173,8 +204,12 @@ def run_loop(cap: cv2.VideoCapture, controller: Controller, display: Display,
         print(f"[i] Loaded calibration from {cal_path.name} (press k to redo it).")
         print_spans(steering)
     session: Optional[CalibrationSession] = None
-    if force_calibration or saved is None:
+    if bench is None and (force_calibration or saved is None):
         session = new_session(cal_cfg)
+    if bench is not None and saved is None:
+        print("[!] No calibration saved yet: the benchmark uses the default range.")
+    bench_cfg = cfg["benchmark"]
+    bench_start: Optional[float] = None  # capture time of the first frame
 
     # what is on screen until the first camera frame arrives
     shown = np.zeros((cam_cfg["height"], cam_cfg["width"], 3), np.uint8)
@@ -225,6 +260,20 @@ def run_loop(cap: cv2.VideoCapture, controller: Controller, display: Display,
                     if sending:
                         controller.send(steer, throttle, brake)
                     timer.stop()
+                    bench_note = None
+                    if bench is not None:
+                        bench_start = t0 if bench_start is None else bench_start
+                        elapsed = t0 - bench_start - bench_cfg["warmup_seconds"]
+                        if elapsed < 0:
+                            bench_note = f"Benchmark: hold both hands still, starting in {-elapsed:.0f} s"
+                        elif elapsed < bench_cfg["seconds"]:
+                            seen = hands is not None
+                            bench.add(t0, timer.latency_ms, seen,
+                                      steering.last_unfiltered if seen else 0.0,
+                                      steering.last_filtered if seen else 0.0, steer)
+                            bench_note = f"Benchmark: keep your hands still ({bench_cfg['seconds'] - elapsed:.0f} s left)"
+                        else:
+                            break
 
                     if not controller.available:
                         status = controller.name
@@ -246,7 +295,9 @@ def run_loop(cap: cv2.VideoCapture, controller: Controller, display: Display,
                             low_fps_since = None
                         slow_camera = (low_fps_since is not None
                                        and t0 - low_fps_since > ui_cfg["low_fps_seconds"])
-                        if hands is None:
+                        if bench_note:
+                            draw_message(frame, bench_note)
+                        elif hands is None:
                             draw_message(frame, "Show both hands")
                         elif slow_camera:
                             msg = "Camera is slow: add light (see camera.exposure)"

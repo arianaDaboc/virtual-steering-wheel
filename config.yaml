@@ -213,6 +213,14 @@ game:                       # built-in 3D test track (--output game)
     substep: 0.004166667    # s (240 Hz physics)
     low_speed: 3.0          # m/s; below this use a simple rolling model
 
+benchmark:                  # python main.py --benchmark
+  seconds: 30               # how long to record
+  warmup_seconds: 3         # not recorded: time to get the hands in place
+  log_dir: logs             # one CSV (a row per frame) and one summary per run
+  jitter_window_s: 1.0      # jitter = median of the standard deviations over windows this long...
+  min_hands_share: 0.9      # ...with both hands seen in at least this share of frames...
+  still_range: 0.15         # ...and the steering value moving less than this (hands held still)
+
 overlay:
   window_name: "Virtual Steering Wheel"
   wheel_radius: 60
