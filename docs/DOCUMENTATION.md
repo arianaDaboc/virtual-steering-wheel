@@ -6,7 +6,7 @@ November 2026 · [Back to the README](../README.md) · [PDF version](Virtual-Ste
 
 Virtual Steering Wheel turns an ordinary laptop webcam into an analog steering wheel for racing games: the player holds both hands as if gripping a wheel, and tilting them steers the car. Hand landmarks come from MediaPipe Hands, and the steering angle is the slope of the line between the two palm centers. That angle is calibrated per user, smoothed with a One Euro filter, and sent to the game through a virtual Xbox 360 controller, a keyboard fallback, or a built-in 3D test track. A fist on either hand brakes; throttle is automatic.
 
-The built-in track is a pseudo-3D racing game with three circuits (easy, medium, hard), two visual themes and a dynamic bicycle-model car (Pacejka tires, friction circle, weight transfer). The track is chosen with the hands from a start menu. Driver assists keep the car controllable with imprecise hand input. The system runs on a CPU-only Windows laptop, redraws the game in sync with the monitor independent of tracking speed, and is covered by 146 automated tests that need no camera.
+The built-in track is a pseudo-3D racing game with three circuits (easy, medium, hard), two visual themes and a dynamic bicycle-model car (Pacejka tires, friction circle, weight transfer). The track is chosen with the hands from a start menu. Driver assists keep the car controllable with imprecise hand input. The system runs on a CPU-only Windows laptop, redraws the game in sync with the monitor independent of tracking speed, and is covered by 152 automated tests that need no camera.
 
 ## 1. Introduction and objectives
 
@@ -97,7 +97,7 @@ The camera thread reads frames and runs MediaPipe; the main loop turns the newes
 | `controller.py` | Gamepad, keyboard and null outputs |
 | `display.py` | OpenCV window and the `Display` interface |
 | `overlay.py` | HUD and calibration panel drawing |
-| `metrics.py` | Camera FPS and capture-to-output latency |
+| `metrics.py` | Live FPS and latency; the `--benchmark` recorder and its summary |
 | `game/` | 3D test track: `track`, `physics`, `assist`, `render`, `themes`, `menu`, `hud`, `car_art`, `pacing`, `app` |
 | `config.yaml` | Every tunable value |
 
@@ -357,12 +357,13 @@ All tunable values are in `config.yaml`, each with a comment; the code contains 
 | `controller` | Output choice, throttle, keyboard keys | `output: auto`, `auto_throttle: 0.6`, keys W/A/S/D |
 | `game` | Window, menu, tracks, theme, HUD, view, car, assists | `vsync: true`, `default_track: medium`, `theme: sunset`, `steer_assist: 0.9`, `corner_assist.lateral_g: 0.6`, `performance.budget_ms: 11` |
 | `overlay` | HUD layout in the OpenCV window | Wheel size, bar sizes |
+| `benchmark` | `--benchmark` length and jitter rules | `seconds: 30`, `warmup_seconds: 3`, `still_range: 0.15` |
 
 Typical adjustments: raise `gain` if the steering feels too weak, lower it if it feels too sensitive; raise `corner_assist.lateral_g` for faster cornering; set `steer_assist: 0` and `esc_gain: 0` to drive the raw physics.
 
 ## 13. Testing and validation
 
-The project has 146 automated pytest tests, all passing in about three seconds, and none of them needs a camera. Hand tracking and the camera are replaced by fakes, so the tests check the logic itself.
+The project has 152 automated pytest tests, all passing in about three seconds, and none of them needs a camera. Hand tracking and the camera are replaced by fakes, so the tests check the logic itself.
 
 | Test file | Tests | What it checks |
 | --- | --- | --- |
@@ -375,6 +376,7 @@ The project has 146 automated pytest tests, all passing in about three seconds, 
 | `test_pacing.py` | 6 | Slow drawing drops far scenery step by step; one slow frame changes nothing; scenery returns only with time to spare; long frames with little work are blamed on vsync |
 | `test_assist.py` | 9 | Corner speed limit formula; the assist only slows the car; the fist brake is kept; straightening steers back in line, never fights real steering, stays gentle |
 | `test_gestures.py` | 4 | Open hand, fist, threshold |
+| `test_benchmark.py` | 6 | FPS, latency and detection rate from recorded frames; jitter only over still windows; summary table and CSV; the real main loop in benchmark mode stops by itself and saves its logs |
 | `test_camera_worker.py` | 3 | Newest frame delivered; dead camera reported; thread stops |
 
 **Simulation-based validation.** Driving feel cannot be judged by unit tests alone, so the game was also run headless with simulated drivers:
@@ -384,6 +386,19 @@ The project has 146 automated pytest tests, all passing in about three seconds, 
 - with tracking slowed to 20 results per second, the game still redraws at 60 FPS.
 
 These simulations were used to find and fix real problems: a steering limit that left only 5° of wheel angle at 118 km/h, and a calibration that reported "Hold still" at every transition between poses.
+
+**Camera benchmark.** `--benchmark` runs the normal loop with no output for 30 s after a 3 s warm-up and records every camera frame: its capture time, the time until the controller would be updated, whether both hands were found, and the steering value before the One Euro filter, after it and at the output. Jitter is measured only in one-second windows where both hands were seen and the hands barely moved, as the median of the per-window standard deviations, so a short movement does not spoil it. Result on a laptop's built-in webcam (640x480):
+
+| Metric | Result |
+|---|---|
+| Camera + hand tracking rate | 29.8 FPS (895 frames in 30 s) |
+| Latency, frame captured -> controller updated | 24.1 ms mean, 33.5 ms 95th percentile |
+| Both hands detected | 100% of frames |
+| Steering jitter at rest, before the One Euro filter | 0.0030 |
+| Steering jitter at rest, after the filter | 0.0019 (37% less) |
+| Steering jitter at rest, final output (after the dead zone) | 0.0000 |
+
+The camera delivers its full 30 FPS and the whole pipeline (capture, MediaPipe, steering, controller) takes about 24 ms per frame, less than one camera frame. The filter removes 37% of the remaining shake at rest without adding noticeable lag, and the dead zone removes the rest. 0.0019 of full lock corresponds to about 0.08 degrees of hand rotation.
 
 **Manual testing.** The camera pipeline, calibration and outputs were tested by hand with a laptop webcam. Camera frame rate and end-to-end latency depend on the hardware and are shown live in the HUD (`FPS` and `lat`).
 
@@ -412,6 +427,7 @@ A one-minute demo video of the test track (calibration, menu, steering, braking,
 | `.\run --output gamepad` | Virtual Xbox 360 controller for real games |
 | `.\run --output keyboard` | W/A/S/D keys |
 | `.\run --calibrate` | Guided calibration on start |
+| `.\run --benchmark` | 30 s measurement of FPS, latency, detection rate and jitter; prints a table, saves a CSV in `logs/` |
 
 **First use**
 
@@ -460,9 +476,8 @@ The system works as an analog wheel with only a webcam, but it is less precise a
 
 **Future work**
 
-- A `--benchmark` mode that logs FPS, end-to-end latency, detection rate and steering jitter to CSV.
 - A pinch gesture (thumb–index distance) for analog throttle.
-- More tracks and a track editor.
+- A track editor.
 - GPU-accelerated tracking for lower latency.
 
 **Conclusions**

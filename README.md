@@ -28,7 +28,7 @@ The full project documentation (architecture, algorithms, physics, testing), wit
   ![Start menu with the three tracks](docs/img/menu.png)
 
 - **Safe by design.** If the hands are lost, or on exit, Ctrl+C or a crash, the controller is reset to neutral, so no input stays stuck.
-- **Tested.** 146 pytest tests cover the steering math, filter, gestures, calibration, controller outputs, camera thread, the three tracks, car physics, the menu and the game window. None of them need a camera.
+- **Tested.** 152 pytest tests cover the steering math, filter, gestures, calibration, controller outputs, camera thread, the three tracks, car physics, the menu and the game window. None of them need a camera.
 
 ## Requirements
 
@@ -56,6 +56,7 @@ Other ways to run it:
 | `.\run --output gamepad` | Virtual Xbox 360 controller, for real games |
 | `.\run --output keyboard` | W/A/S/D keys, for games without gamepad support |
 | `.\run --calibrate` | Runs the guided calibration again on start |
+| `.\run --benchmark` | Measures camera FPS, latency, hand detection rate and steering jitter for 30 s, prints a table and saves a CSV in `logs/` |
 
 ## How it works
 
@@ -128,14 +129,25 @@ These numbers come from the test suite and from a headless run of the game:
 | Metric | Value |
 |---|---|
 | Test track redraw rate | 60 FPS, independent of tracking speed (tested with tracking slowed to 20 FPS) |
-| Game simulation + rendering | ~4.6 ms per frame |
+| Game simulation + rendering | ~4.4 ms per frame |
 | Car: 0-100 km/h / top speed / 100-0 km/h braking | 7.3 s / 200 km/h / ~42 m |
 | Car: maximum cornering grip | ~0.9 g |
 | Steering assist: lateral grip at ¼ / ½ / full hands | 0.22 / 0.45 / 0.89 g, at 54, 90 and 126 km/h alike |
 | Simulated shaky-handed driver (noise + 120 ms lag) | full laps, 0% off track, 0 spins |
-| Automated tests | 146 passing |
+| Automated tests | 152 passing |
 
-Camera FPS and end-to-end latency depend on the webcam and CPU. Both are shown live in the HUD (`FPS` and `lat`).
+### Camera benchmark
+
+| Metric | Result |
+|---|---|
+| Camera + hand tracking rate | 29.8 FPS (895 frames in 30 s) |
+| Latency, frame captured -> controller updated | 24.1 ms mean, 33.5 ms 95th percentile |
+| Both hands detected | 100% of frames |
+| Steering jitter at rest, before the One Euro filter | 0.0030 |
+| Steering jitter at rest, after the filter | 0.0019 (37% less) |
+| Steering jitter at rest, final output (after the dead zone) | 0.0000 |
+
+Measured with `.\run --benchmark` on a laptop's built-in webcam (640x480), hands held still like a wheel for 30 s. Jitter is the standard deviation of the steering value (1.0 = full lock), as the median over one-second windows; 0.0019 is about 0.08 degrees of hand rotation. The dead zone turns the remaining shake into exactly zero, so the car does not twitch at rest. The numbers depend on the webcam, the light and the CPU; run the benchmark to measure your own setup (it saves every frame to a CSV in `logs/`).
 
 ## Known limitations and future work
 
@@ -144,9 +156,8 @@ Camera FPS and end-to-end latency depend on the webcam and CPU. Both are shown l
 - **The throttle is not analog.** It is automatic, and braking is on/off. A natural analog gesture for the pedals is an open problem.
 - **Windows only** for the gamepad and keyboard outputs. Tracking and the test track would run elsewhere.
 - **Future work:**
-  - a `--benchmark` mode that logs FPS, latency, detection rate and jitter to CSV;
   - a pinch gesture for analog throttle;
-  - more tracks;
+  - a track editor;
   - a GPU MediaPipe path for lower latency.
 
 ## Project structure
@@ -161,7 +172,7 @@ Camera FPS and end-to-end latency depend on the webcam and CPU. Both are shown l
 ├── controller.py      # outputs: virtual gamepad, keyboard, none
 ├── display.py         # OpenCV window or game window
 ├── overlay.py         # OpenCV drawing (HUD, calibration panel)
-├── metrics.py         # FPS and latency
+├── metrics.py         # FPS, latency and the --benchmark recorder
 ├── game/              # 3D test track
 │   ├── track.py       #   the three circuits: geometry, hills, scenery, lap timer
 │   ├── physics.py     #   bicycle model, tires, steering assist, ESC
