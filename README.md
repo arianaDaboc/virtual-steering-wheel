@@ -2,10 +2,23 @@
 
 Drive racing games with your bare hands: a webcam tracks both hands and turns them into an analog steering wheel, with no extra hardware.
 
-[![Driving the built-in 3D test track](docs/demo.gif)](https://cdn.jsdelivr.net/gh/arianaDaboc/virtual-steering-wheel@main/docs/demo.mp4)
+[![Watch the Virtual Steering Wheel demo](docs/demo-preview.svg)](https://arianadaboc.github.io/virtual-steering-wheel/demo.html)
 
-**[▶ Watch the full 1-minute demo](https://cdn.jsdelivr.net/gh/arianaDaboc/virtual-steering-wheel@main/docs/demo.mp4)** (plays in the browser, the file is also in [docs/demo.mp4](docs/demo.mp4)): calibration, the track menu, steering, braking with a fist, themes and all three circuits.
-The demo was recorded from the built-in test track with a scripted driver; the hands in the camera view are drawn, so no webcam footage is shown.
+<p align="center">
+  <a href="https://arianadaboc.github.io/virtual-steering-wheel/demo.html"><b>Watch the demo</b></a> (1 min, plays in the browser)
+  &nbsp;·&nbsp;
+  <a href="#quick-start-windows"><b>Quick start</b></a>
+  &nbsp;·&nbsp;
+  <a href="#controls-and-gestures"><b>Controls</b></a>
+  &nbsp;·&nbsp;
+  <a href="docs/DOCUMENTATION.md"><b>Documentation</b></a>
+</p>
+
+_A 1-minute tour: calibration, the track menu, steering, braking with a fist, themes and all three circuits._
+
+[![Driving the built-in 3D test track](docs/demo.gif)](https://arianadaboc.github.io/virtual-steering-wheel/demo.html)
+
+The demo was recorded from the built-in test track with a scripted driver; the hands in the camera view are drawn, so no webcam footage is shown. The video file is also in [docs/demo.mp4](docs/demo.mp4).
 
 The full project documentation (architecture, algorithms, physics, testing), with diagrams and charts, is in [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md).
 
@@ -149,6 +162,7 @@ Measured with `.\run --benchmark` on a laptop's built-in webcam (640x480), hands
 │   ├── hud.py         #   steering wheel, speedometer, lap panel, menu drawing
 │   └── app.py         #   window, menu and race states, camera
 ├── config.yaml        # every tunable value
-├── docs/              # project documentation, figures and screenshots
+├── demo.html          # demo page for GitHub Pages: plays docs/demo.mp4
+├── docs/              # project documentation, figures, screenshots and the demo video
 └── tests/             # pytest suite, no camera needed
 ```
